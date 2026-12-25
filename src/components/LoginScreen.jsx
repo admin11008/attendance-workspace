@@ -8,6 +8,7 @@ import {
   Moon,
   Loader2,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import { isConfigReady } from '../config';
 
@@ -26,9 +27,13 @@ export default function LoginScreen({
   loading,
   error,
   notice,
+  initialJoinCode = '',
+  pendingEmail = '',
+  onJoinWithCode,
 }) {
   const googleBtnRef = useRef(null);
   const [gsiReady, setGsiReady] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState(initialJoinCode);
   const configured = isConfigReady(config);
   const inWebView = isEmbeddedWebView();
   const isInsecureHttp =
@@ -169,6 +174,47 @@ export default function LoginScreen({
             <AlertCircle size={16} />
             <span>{error}</span>
           </div>
+        )}
+
+        {initialJoinCode && !pendingEmail && (
+          <div className="alert alert-info" role="status">
+            <KeyRound size={16} />
+            <span>
+              Invite code <strong>{initialJoinCode}</strong> detected! Sign in with
+              Google below to join automatically.
+            </span>
+          </div>
+        )}
+
+        {pendingEmail && (
+          <form
+            className="join-code-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onJoinWithCode?.(joinCodeInput);
+            }}
+          >
+            <label htmlFor="join-code-input">
+              Enter Management Join Code for <strong>{pendingEmail}</strong>
+            </label>
+            <div className="join-code-row">
+              <input
+                id="join-code-input"
+                type="text"
+                placeholder="e.g. NLR-4829"
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                required
+              />
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loading || !joinCodeInput.trim()}
+              >
+                Join
+              </button>
+            </div>
+          </form>
         )}
 
         {configured ? (

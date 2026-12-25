@@ -126,8 +126,40 @@ export async function demoApiCall(payload) {
   if (action === 'login' || action === 'listManagements') {
     return {
       status: 'ok',
-      email: 'demo.manager@company.com',
+      email: 'admin11008@gmail.com',
+      isAdmin: true,
       managements: DEMO_MANAGEMENTS,
+    };
+  }
+
+  if (action === 'adminListUsers') {
+    return {
+      users: [
+        { email: 'admin11008@gmail.com', allowedManagements: 'ALL' },
+        { email: 'manager@company.com', allowedManagements: 'Management_A (North Zone)' },
+      ],
+    };
+  }
+
+  if (action === 'adminListCodes') {
+    return {
+      codes: [
+        { code: 'NLR-2026', management: 'Management_A (North Zone)', active: true },
+      ],
+    };
+  }
+
+  if (action === 'adminUpsertUser' || action === 'adminDeleteUser' || action === 'adminCreateCode' || action === 'adminDeleteCode') {
+    return { status: 'ok' };
+  }
+
+  if (action === 'joinByCode') {
+    return {
+      status: 'ok',
+      email: 'new.user@gmail.com',
+      isAdmin: false,
+      joinedManagement: DEMO_MANAGEMENTS[0].name,
+      managements: [DEMO_MANAGEMENTS[0]],
     };
   }
 

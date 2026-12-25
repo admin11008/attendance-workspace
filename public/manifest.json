@@ -1,0 +1,10 @@
+{
+  "name": "Attendance Workspace",
+  "short_name": "Attendance",
+  "description": "Multi-Management Multi-Year Attendance Analytics & Dashboards",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait-primary"
+}

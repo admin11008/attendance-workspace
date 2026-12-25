@@ -20,6 +20,8 @@ import {
   Layers,
   Table2,
   Filter,
+  GitCompareArrows,
+  ShieldCheck,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
 import {
@@ -36,6 +38,8 @@ import {
 import { analyzeSchema } from '../utils/analytics';
 import AnalyticsDashboard from './AnalyticsDashboard';
 import MultiYearExplorer from './MultiYearExplorer';
+import PeriodCompare from './PeriodCompare';
+import AdminPanel from './AdminPanel';
 
 export default function Workspace({
   session,
@@ -46,9 +50,9 @@ export default function Workspace({
   onLogout,
   onSessionExpired,
 }) {
-  const { idToken, user, managements, demoMode } = session;
+  const { idToken, user, managements, demoMode, isAdmin } = session;
 
-  // View Mode: 'dashboard' | 'multiyear' | 'table'
+  // View Mode: 'dashboard' | 'compare' | 'multiyear' | 'table' | 'admin'
   const [activeView, setActiveView] = useState('dashboard');
 
   // Level 1: Management
@@ -221,7 +225,7 @@ export default function Workspace({
   }, [selectedYear]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (activeView === 'multiyear' && years.length > 0) {
+    if ((activeView === 'multiyear' || activeView === 'compare') && years.length > 0) {
       ensureAllYearsLoaded();
     }
   }, [activeView, years, ensureAllYearsLoaded]);
@@ -617,7 +621,7 @@ export default function Workspace({
             </div>
           </div>
 
-          {/* Workspace View Tabs: Overview Dashboard | Every-Year Explorer | Monthly Table */}
+          {/* Workspace View Tabs */}
           <div className="view-switcher" role="tablist" aria-label="Workspace Views">
             <button
               type="button"
@@ -632,12 +636,22 @@ export default function Workspace({
             <button
               type="button"
               role="tab"
+              aria-selected={activeView === 'compare'}
+              className={`view-tab ${activeView === 'compare' ? 'active' : ''}`}
+              onClick={() => setActiveView('compare')}
+            >
+              <GitCompareArrows size={15} />
+              <span>Year &amp; Month Compare</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeView === 'multiyear'}
               className={`view-tab ${activeView === 'multiyear' ? 'active' : ''}`}
               onClick={() => setActiveView('multiyear')}
             >
               <Layers size={15} />
-              <span>Every-Year Comparison ({years.length})</span>
+              <span>Every-Year ({years.length})</span>
             </button>
             <button
               type="button"
@@ -649,6 +663,18 @@ export default function Workspace({
               <Table2 size={15} />
               <span>Monthly Table</span>
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeView === 'admin'}
+                className={`view-tab ${activeView === 'admin' ? 'active' : ''}`}
+                onClick={() => setActiveView('admin')}
+              >
+                <ShieldCheck size={15} />
+                <span>Admin Panel</span>
+              </button>
+            )}
           </div>
 
           {error && (
@@ -679,7 +705,18 @@ export default function Workspace({
             )
           )}
 
-          {/* VIEW 2: Every-Year Entity Explorer (e.g. Nellore across all years) */}
+          {/* VIEW 2: Year & Month Comparison (e.g. 2026 Dec vs 2025 Dec) */}
+          {activeView === 'compare' && (
+            <PeriodCompare
+              managementName={selectedMgmt?.name || ''}
+              years={years}
+              allYearsData={allYearsCache}
+              loadingAllYears={loadingAllYears || loadingYears}
+              keyColumn={keyColumn}
+            />
+          )}
+
+          {/* VIEW 3: Every-Year Entity Explorer (e.g. Nellore across all years) */}
           {activeView === 'multiyear' && (
             <MultiYearExplorer
               managementName={selectedMgmt?.name || ''}
@@ -689,6 +726,16 @@ export default function Workspace({
               selectedEntity={multiYearEntity}
               onSelectEntity={setMultiYearEntity}
               keyColumn={keyColumn}
+            />
+          )}
+
+          {/* VIEW 5: Admin Panel (admin11008@gmail.com only) */}
+          {activeView === 'admin' && isAdmin && (
+            <AdminPanel
+              idToken={idToken}
+              demoMode={demoMode}
+              managements={managements}
+              onSessionExpired={onSessionExpired}
             />
           )}
 
@@ -896,6 +943,52 @@ export default function Workspace({
           )}
         </main>
       </div>
+
+      {/* Native-Style Mobile Bottom Navigation Bar */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView === 'dashboard' ? 'active' : ''}`}
+          onClick={() => setActiveView('dashboard')}
+        >
+          <BarChart3 size={20} />
+          <span>Dashboard</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView === 'compare' ? 'active' : ''}`}
+          onClick={() => setActiveView('compare')}
+        >
+          <GitCompareArrows size={20} />
+          <span>Compare</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView === 'multiyear' ? 'active' : ''}`}
+          onClick={() => setActiveView('multiyear')}
+        >
+          <Layers size={20} />
+          <span>Years</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView === 'table' ? 'active' : ''}`}
+          onClick={() => setActiveView('table')}
+        >
+          <Table2 size={20} />
+          <span>Table</span>
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className={`mobile-nav-btn ${activeView === 'admin' ? 'active' : ''}`}
+            onClick={() => setActiveView('admin')}
+          >
+            <ShieldCheck size={20} />
+            <span>Admin</span>
+          </button>
+        )}
+      </nav>
     </div>
   );
 }
