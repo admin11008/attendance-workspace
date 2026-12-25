@@ -1,0 +1,735 @@
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import {
+  Building2,
+  Calendar,
+  Search,
+  LogOut,
+  RefreshCw,
+  Sun,
+  Moon,
+  Settings,
+  Download,
+  KeyRound,
+  AlertCircle,
+  ArrowUpDown,
+  ChevronRight,
+  FolderOpen,
+  FileSpreadsheet,
+  X,
+  BarChart3,
+  Layers,
+  Table2,
+  Filter,
+} from 'lucide-react';
+import { callAppsScript } from '../services/api';
+import {
+  sortMonthTabs,
+  extractColumns,
+  detectKeyColumn,
+  filterRows,
+  getRowValue,
+  getA1Value,
+  normalizeKey,
+  formatCellValue,
+} from '../utils/matching';
+import { analyzeSchema } from '../utils/analytics';
+import AnalyticsDashboard from './AnalyticsDashboard';
+import MultiYearExplorer from './MultiYearExplorer';
+
+export default function Workspace({
+  session,
+  theme,
+  onToggleTheme,
+  onOpenConfig,
+  onLogout,
+  onSessionExpired,
+}) {
+  const { idToken, user, managements, demoMode } = session;
+
+  // View Mode: 'dashboard' | 'multiyear' | 'table'
+  const [activeView, setActiveView] = useState('dashboard');
+
+  // Level 1: Management
+  const [selectedMgmt, setSelectedMgmt] = useState(managements[0] || null);
+
+  // Level 2: Year
+  const [years, setYears] = useState([]);
+  const [selectedYear, setSelectedYear] = useState(null);
+  const [loadingYears, setLoadingYears] = useState(false);
+
+  // Level 3: Month tabs & Sheet Data (plus multi-year cache per management)
+  const [allYearsCache, setAllYearsCache] = useState({});
+  const [loadingAllYears, setLoadingAllYears] = useState(false);
+  const [selectedMonth, setSelectedMonth] = useState('');
+  const [loadingSheet, setLoadingSheet] = useState(false);
+
+  // Multi-Year Entity selection (e.g. "Nellore")
+  const [multiYearEntity, setMultiYearEntity] = useState('');
+
+  // Table Controls & Row Matching (A1 is always default key column)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [keyColumn, setKeyColumn] = useState('');
+  const [keyOnlySearch, setKeyOnlySearch] = useState(false);
+  const [columnFilters, setColumnFilters] = useState({});
+  const [sortState, setSortState] = useState({ col: '', dir: 'asc' });
+  const [error, setError] = useState('');
+
+  const sheetData = useMemo(
+    () => (selectedYear ? allYearsCache[selectedYear.id] || {} : {}),
+    [selectedYear, allYearsCache]
+  );
+
+  // Fetch Years when Management changes
+  const loadYears = useCallback(
+    async (mgmt) => {
+      if (!mgmt) return;
+      setLoadingYears(true);
+      setError('');
+      setYears([]);
+      setSelectedYear(null);
+      setAllYearsCache({});
+      setSelectedMonth('');
+      setMultiYearEntity('');
+      setColumnFilters({});
+
+      try {
+        const res = await callAppsScript(
+          { action: 'listYears', folderId: mgmt.id, idToken },
+          { demoMode }
+        );
+        const list = res.years || [];
+        setYears(list);
+        if (list.length > 0) {
+          setSelectedYear(list[0]);
+        }
+      } catch (err) {
+        if (err.code === 'TOKEN_EXPIRED') {
+          onSessionExpired(err.message);
+          return;
+        }
+        setError(err.message || 'Failed to load years for this management.');
+      } finally {
+        setLoadingYears(false);
+      }
+    },
+    [idToken, demoMode, onSessionExpired]
+  );
+
+  // Fetch Sheet Data for a single Year (uses cache unless force=true)
+  const loadSheetData = useCallback(
+    async (yearObj, force = false) => {
+      if (!yearObj) return;
+      if (!force && allYearsCache[yearObj.id]) {
+        const tabs = sortMonthTabs(Object.keys(allYearsCache[yearObj.id]));
+        if (tabs.length > 0 && !allYearsCache[yearObj.id][selectedMonth]) {
+          setSelectedMonth(tabs[0]);
+        }
+        return;
+      }
+
+      setLoadingSheet(true);
+      setError('');
+
+      try {
+        const res = await callAppsScript(
+          { action: 'getSheetData', fileId: yearObj.id, idToken },
+          { demoMode }
+        );
+        const data = res.data || {};
+        setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: data }));
+        const tabs = sortMonthTabs(Object.keys(data));
+        if (tabs.length > 0) {
+          setSelectedMonth(tabs[0]);
+        }
+      } catch (err) {
+        if (err.code === 'TOKEN_EXPIRED') {
+          onSessionExpired(err.message);
+          return;
+        }
+        setError(err.message || 'Failed to load sheet data.');
+      } finally {
+        setLoadingSheet(false);
+      }
+    },
+    [idToken, demoMode, allYearsCache, selectedMonth, onSessionExpired]
+  );
+
+  // Fetch ALL years for the current management (for Every-Year Entity Analytics)
+  const ensureAllYearsLoaded = useCallback(async () => {
+    if (!years.length) return;
+    const missing = years.filter((y) => !allYearsCache[y.id]);
+    if (!missing.length) return;
+
+    setLoadingAllYears(true);
+    setError('');
+    try {
+      const results = await Promise.all(
+        missing.map(async (y) => {
+          const res = await callAppsScript(
+            { action: 'getSheetData', fileId: y.id, idToken },
+            { demoMode }
+          );
+          return [y.id, res.data || {}];
+        })
+      );
+      setAllYearsCache((prev) => {
+        const next = { ...prev };
+        for (const [id, data] of results) next[id] = data;
+        return next;
+      });
+    } catch (err) {
+      if (err.code === 'TOKEN_EXPIRED') {
+        onSessionExpired(err.message);
+        return;
+      }
+      setError(err.message || 'Failed to load all years for comparison.');
+    } finally {
+      setLoadingAllYears(false);
+    }
+  }, [years, allYearsCache, idToken, demoMode, onSessionExpired]);
+
+  useEffect(() => {
+    if (selectedMgmt) {
+      loadYears(selectedMgmt);
+    }
+  }, [selectedMgmt, loadYears]);
+
+  useEffect(() => {
+    if (selectedYear) {
+      loadSheetData(selectedYear, false);
+    }
+  }, [selectedYear]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (activeView === 'multiyear' && years.length > 0) {
+      ensureAllYearsLoaded();
+    }
+  }, [activeView, years, ensureAllYearsLoaded]);
+
+  const monthTabs = useMemo(
+    () => sortMonthTabs(Object.keys(sheetData)),
+    [sheetData]
+  );
+
+  const currentRows = useMemo(
+    () => (selectedMonth ? sheetData[selectedMonth] || [] : []),
+    [sheetData, selectedMonth]
+  );
+
+  const columns = useMemo(() => extractColumns(currentRows), [currentRows]);
+
+  // Always default Key Column to Cell A1 (columns[0])
+  useEffect(() => {
+    if (columns.length > 0) {
+      const stillValid = columns.some(
+        (c) => normalizeKey(c) === normalizeKey(keyColumn)
+      );
+      if (!stillValid) {
+        setKeyColumn(detectKeyColumn(columns));
+      }
+    }
+  }, [columns, keyColumn]);
+
+  const tableSchema = useMemo(
+    () => analyzeSchema(currentRows, keyColumn),
+    [currentRows, keyColumn]
+  );
+
+  const displayRows = useMemo(() => {
+    const filtered = filterRows(
+      currentRows,
+      searchQuery,
+      keyColumn,
+      keyOnlySearch,
+      columnFilters
+    );
+    if (!sortState.col) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      const valA = getRowValue(a, sortState.col);
+      const valB = getRowValue(b, sortState.col);
+      const numA = parseFloat(String(valA).replace(/[^0-9.-]/g, ''));
+      const numB = parseFloat(String(valB).replace(/[^0-9.-]/g, ''));
+
+      let cmp = 0;
+      if (
+        !Number.isNaN(numA) &&
+        !Number.isNaN(numB) &&
+        String(valA).match(/^\s*-?\d/) &&
+        String(valB).match(/^\s*-?\d/)
+      ) {
+        cmp = numA - numB;
+      } else {
+        cmp = normalizeKey(valA).localeCompare(normalizeKey(valB));
+      }
+      return sortState.dir === 'asc' ? cmp : -cmp;
+    });
+  }, [currentRows, searchQuery, keyColumn, keyOnlySearch, columnFilters, sortState]);
+
+  function handleSort(col) {
+    setSortState((prev) =>
+      prev.col === col
+        ? { col, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { col, dir: 'asc' }
+    );
+  }
+
+  function handleOpenMultiYearForEntity(entityVal) {
+    const cleaned = String(entityVal || '').trim();
+    if (!cleaned) return;
+    setMultiYearEntity(cleaned);
+    setActiveView('multiyear');
+  }
+
+  function handleExportCsv() {
+    if (!columns.length || !displayRows.length) return;
+    const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      columns.map(escape).join(','),
+      ...displayRows.map((row) =>
+        columns.map((c) => escape(getRowValue(row, c))).join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${selectedMgmt?.name || 'management'}_${selectedYear?.name || 'year'}_${selectedMonth || 'month'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="app-shell">
+      {/* Top Header */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand-mark">
+            <FileSpreadsheet size={18} />
+          </div>
+          <div className="brand-text">
+            <span className="brand-title">Attendance Workspace</span>
+            {demoMode && <span className="demo-pill">Demo Mode</span>}
+          </div>
+        </div>
+
+        <div className="topbar-right">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleTheme}
+            title="Toggle theme"
+          >
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenConfig}
+            title="API & Client ID setup"
+          >
+            <Settings size={17} />
+          </button>
+
+          <div className="user-chip" title={user.email}>
+            {user.picture ? (
+              <img src={user.picture} alt="" className="user-avatar" />
+            ) : (
+              <span className="user-avatar-fallback">
+                {(user.email || 'U')[0].toUpperCase()}
+              </span>
+            )}
+            <span className="user-email">{user.email}</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-logout"
+            onClick={onLogout}
+            title="Sign out"
+          >
+            <LogOut size={15} />
+            <span>Logout</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace-body">
+        {/* Level 1: Management Selector Sidebar */}
+        <aside className="mgmt-sidebar" aria-label="Managements">
+          <div className="sidebar-label">
+            <Building2 size={14} />
+            <span>Managements ({managements.length})</span>
+          </div>
+
+          {managements.length === 0 ? (
+            <div className="sidebar-empty">
+              No authorized management folders found for your account.
+            </div>
+          ) : (
+            <nav className="mgmt-list">
+              {managements.map((mgmt) => {
+                const active = selectedMgmt?.id === mgmt.id;
+                return (
+                  <button
+                    key={mgmt.id}
+                    type="button"
+                    className={`mgmt-item ${active ? 'active' : ''}`}
+                    onClick={() => setSelectedMgmt(mgmt)}
+                  >
+                    <FolderOpen size={16} />
+                    <span className="mgmt-name">{mgmt.name}</span>
+                    {active && <ChevronRight size={14} className="mgmt-arrow" />}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+        </aside>
+
+        {/* Main Workspace Area */}
+        <main className="main-panel">
+          {/* Level 2: Management Title + Year Selector + View Switcher */}
+          <div className="workspace-header">
+            <div className="workspace-heading">
+              <h1>{selectedMgmt ? selectedMgmt.name : 'Select a Management'}</h1>
+              <p className="workspace-sub">
+                {selectedYear
+                  ? `Year ${selectedYear.name}${keyColumn ? ` • Key (A1): ${keyColumn}` : ''}`
+                  : 'Choose a year sheet to view analytics & attendance'}
+              </p>
+            </div>
+
+            <div className="header-controls">
+              <div className="select-wrap">
+                <Calendar size={15} className="select-icon" />
+                <select
+                  aria-label="Select Year"
+                  value={selectedYear?.id || ''}
+                  disabled={loadingYears || years.length === 0}
+                  onChange={(e) => {
+                    const found = years.find((y) => y.id === e.target.value);
+                    setSelectedYear(found || null);
+                  }}
+                >
+                  {loadingYears && <option value="">Loading years...</option>}
+                  {!loadingYears && years.length === 0 && (
+                    <option value="">No year sheets</option>
+                  )}
+                  {years.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {y.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => selectedYear && loadSheetData(selectedYear, true)}
+                disabled={loadingSheet || !selectedYear}
+                title="Refresh current year sheet"
+              >
+                <RefreshCw size={15} className={loadingSheet ? 'spin' : ''} />
+                <span>Refresh</span>
+              </button>
+
+              {activeView === 'table' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleExportCsv}
+                  disabled={!displayRows.length}
+                  title="Export visible rows to CSV"
+                >
+                  <Download size={15} />
+                  <span>CSV</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Workspace View Tabs: Overview Dashboard | Every-Year Explorer | Monthly Table */}
+          <div className="view-switcher" role="tablist" aria-label="Workspace Views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'dashboard'}
+              className={`view-tab ${activeView === 'dashboard' ? 'active' : ''}`}
+              onClick={() => setActiveView('dashboard')}
+            >
+              <BarChart3 size={15} />
+              <span>Dashboards</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'multiyear'}
+              className={`view-tab ${activeView === 'multiyear' ? 'active' : ''}`}
+              onClick={() => setActiveView('multiyear')}
+            >
+              <Layers size={15} />
+              <span>Every-Year Comparison ({years.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'table'}
+              className={`view-tab ${activeView === 'table' ? 'active' : ''}`}
+              onClick={() => setActiveView('table')}
+            >
+              <Table2 size={15} />
+              <span>Monthly Table</span>
+            </button>
+          </div>
+
+          {error && (
+            <div className="alert alert-error" role="alert">
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* VIEW 1: Overview Dashboards */}
+          {activeView === 'dashboard' && (
+            loadingYears || loadingSheet ? (
+              <div className="table-card">
+                <div className="skeleton-wrap">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="skeleton-row" />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <AnalyticsDashboard
+                sheetData={sheetData}
+                keyColumn={keyColumn}
+                yearName={selectedYear?.name || ''}
+                managementName={selectedMgmt?.name || ''}
+                onSelectEntityMultiYear={handleOpenMultiYearForEntity}
+              />
+            )
+          )}
+
+          {/* VIEW 2: Every-Year Entity Explorer (e.g. Nellore across all years) */}
+          {activeView === 'multiyear' && (
+            <MultiYearExplorer
+              managementName={selectedMgmt?.name || ''}
+              years={years}
+              allYearsData={allYearsCache}
+              loadingAllYears={loadingAllYears || loadingYears}
+              selectedEntity={multiYearEntity}
+              onSelectEntity={setMultiYearEntity}
+              keyColumn={keyColumn}
+            />
+          )}
+
+          {/* VIEW 3: Monthly Data Table */}
+          {activeView === 'table' && (
+            <>
+              {monthTabs.length > 0 && (
+                <div className="month-tabs-bar" role="tablist" aria-label="Month tabs">
+                  {monthTabs.map((tab) => {
+                    const count = (sheetData[tab] || []).length;
+                    const active = selectedMonth === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`month-tab ${active ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedMonth(tab);
+                          setColumnFilters({});
+                        }}
+                      >
+                        <span>{tab}</span>
+                        <span className="tab-count">{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedMonth && !loadingSheet && (
+                <div className="table-toolbar">
+                  <div className="search-box">
+                    <Search size={15} className="search-icon" />
+                    <input
+                      type="text"
+                      placeholder={`Search by ${keyColumn || 'A1'} or any field...`}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className="search-clear"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="toolbar-right">
+                    <div className="key-col-picker" title="Primary key column (defaults to cell A1)">
+                      <KeyRound size={14} />
+                      <span>A1 Key:</span>
+                      <select
+                        aria-label="Key Column"
+                        value={keyColumn}
+                        onChange={(e) => setKeyColumn(e.target.value)}
+                      >
+                        {columns.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {tableSchema.categoricalCols.slice(0, 2).map((cat) => (
+                      <div key={cat.column} className="filter-pill">
+                        <Filter size={13} />
+                        <span>{cat.column}:</span>
+                        <select
+                          value={columnFilters[cat.column] || 'ALL'}
+                          onChange={(e) =>
+                            setColumnFilters((prev) => ({
+                              ...prev,
+                              [cat.column]: e.target.value,
+                            }))
+                          }
+                        >
+                          <option value="ALL">All</option>
+                          {cat.values.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+
+                    <label className="checkbox-pill">
+                      <input
+                        type="checkbox"
+                        checked={keyOnlySearch}
+                        onChange={(e) => setKeyOnlySearch(e.target.checked)}
+                      />
+                      <span>A1 only</span>
+                    </label>
+
+                    <span className="row-counter">
+                      {displayRows.length} / {currentRows.length} rows
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="table-card">
+                {loadingYears || loadingSheet ? (
+                  <div className="skeleton-wrap">
+                    {Array.from({ length: 7 }).map((_, i) => (
+                      <div key={i} className="skeleton-row" />
+                    ))}
+                  </div>
+                ) : !selectedYear ? (
+                  <div className="empty-state">
+                    <Calendar size={32} />
+                    <h3>No Year Sheet Selected</h3>
+                    <p>Select a management folder with Google Sheets to view attendance.</p>
+                  </div>
+                ) : !selectedMonth || columns.length === 0 ? (
+                  <div className="empty-state">
+                    <FileSpreadsheet size={32} />
+                    <h3>No Data in This Tab</h3>
+                    <p>This sheet tab does not contain any rows yet.</p>
+                  </div>
+                ) : displayRows.length === 0 ? (
+                  <div className="empty-state">
+                    <Search size={28} />
+                    <h3>No Matching Rows</h3>
+                    <p>No records in <strong>{selectedMonth}</strong> matched your filter.</p>
+                  </div>
+                ) : (
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          {columns.map((col) => {
+                            const isKey = normalizeKey(col) === normalizeKey(keyColumn);
+                            const isSorted = sortState.col === col;
+                            return (
+                              <th
+                                key={col}
+                                className={isKey ? 'key-col-head' : ''}
+                                onClick={() => handleSort(col)}
+                              >
+                                <span className="th-inner">
+                                  <span>{col}</span>
+                                  {isKey && <span className="key-dot" title="A1 Primary Key" />}
+                                  <ArrowUpDown
+                                    size={12}
+                                    className={`sort-icon ${isSorted ? 'sorted' : ''}`}
+                                  />
+                                </span>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {displayRows.map((row, idx) => {
+                          const keyVal = getA1Value(row, keyColumn);
+                          return (
+                            <tr
+                              key={`${normalizeKey(keyVal)}-${idx}`}
+                              onClick={() => handleOpenMultiYearForEntity(keyVal)}
+                              title="Click to see every-year attendance dashboard for this entry"
+                            >
+                              {columns.map((col) => {
+                                const isKey = normalizeKey(col) === normalizeKey(keyColumn);
+                                const formatted = formatCellValue(getRowValue(row, col));
+                                return (
+                                  <td
+                                    key={col}
+                                    className={isKey ? 'key-col-cell' : ''}
+                                  >
+                                    {isKey ? (
+                                      <span className="entity-link">
+                                        {formatted.trim()}
+                                      </span>
+                                    ) : (
+                                      formatted
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {selectedMonth && displayRows.length > 0 && (
+                <p className="table-hint">
+                  Tip: Click any row (e.g. <strong>Nellore</strong>) to open its{' '}
+                  <strong>Every-Year Comparison Dashboard</strong> across all years.
+                </p>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
