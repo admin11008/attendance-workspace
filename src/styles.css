@@ -1930,3 +1930,442 @@ code {
     background: var(--accent-soft);
   }
 }
+
+/* ==========================================================================
+   Compact, Zero-Waste Responsive Spacing & Mobile-First Ergonomics
+   ========================================================================== */
+
+.topbar {
+  height: 50px;
+  padding: 0 16px;
+}
+
+.mgmt-sidebar {
+  width: 224px;
+  padding: 12px 10px;
+  gap: 6px;
+}
+
+.mgmt-item {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.main-panel {
+  padding: 14px 18px 24px;
+  gap: 11px;
+}
+
+.workspace-header {
+  gap: 10px;
+}
+
+.workspace-heading h1 {
+  font-size: 18px;
+}
+
+.workspace-sub {
+  font-size: 12.5px;
+}
+
+.dashboard-container {
+  gap: 11px;
+}
+
+.dash-filter-bar {
+  padding: 8px 10px;
+  gap: 8px;
+  border-radius: 10px;
+}
+
+.kpi-grid {
+  gap: 10px;
+}
+
+.kpi-card {
+  padding: 11px 13px;
+  gap: 10px;
+  border-radius: 10px;
+}
+
+.kpi-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+
+.kpi-value {
+  font-size: 19px;
+}
+
+.charts-grid-2 {
+  gap: 11px;
+}
+
+.chart-card {
+  padding: 13px 14px;
+  border-radius: 10px;
+}
+
+.chart-card-head {
+  margin-bottom: 8px;
+  gap: 8px;
+}
+
+.chart-card-head h3 {
+  font-size: 14.5px;
+}
+
+.chart-card-head p {
+  font-size: 12px;
+}
+
+.chart-body {
+  min-height: 210px;
+}
+
+.circles-grid {
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  gap: 9px;
+}
+
+.circle-card {
+  padding: 10px 8px;
+  border-radius: 10px;
+}
+
+.year-circles-grid {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.year-summary-card {
+  padding: 12px 10px;
+  gap: 8px;
+}
+
+.multiyear-picker-card,
+.compare-picker-card {
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.multiyear-picker-left h2 {
+  font-size: 18px;
+}
+
+/* Sticky first column (Branch Church / A1) for effortless horizontal table scroll */
+.data-table thead th {
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.data-table tbody td {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.data-table thead th:first-child,
+.data-table tbody td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--surface);
+  box-shadow: 1px 0 0 var(--border);
+}
+
+.data-table thead th:first-child {
+  z-index: 7;
+  background: var(--surface-subtle);
+}
+
+.data-table tbody tr:hover td:first-child {
+  background: var(--surface-hover);
+}
+
+.month-tabs-bar {
+  gap: 5px;
+  padding-bottom: 2px;
+}
+
+.month-tab {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+
+/* Mobile Tight Layout (Phones <= 640px) */
+@media (max-width: 640px) {
+  .topbar {
+    height: 46px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+
+  .brand-title {
+    font-size: 13.5px;
+  }
+
+  .topbar-right {
+    gap: 5px;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .user-chip {
+    padding: 2px;
+    border: none;
+    background: transparent;
+  }
+
+  .btn-logout {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .btn-logout span {
+    display: none;
+  }
+
+  .mgmt-sidebar {
+    padding: 6px 10px;
+    gap: 0;
+  }
+
+  .sidebar-label {
+    display: none;
+  }
+
+  .mgmt-list {
+    gap: 6px;
+    padding-bottom: 0;
+  }
+
+  .mgmt-item {
+    padding: 5px 10px;
+    font-size: 12.5px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+
+  .mgmt-item.active {
+    border-color: var(--accent);
+  }
+
+  .main-panel {
+    padding: 10px 10px 68px;
+    gap: 9px;
+  }
+
+  .workspace-header {
+    gap: 8px;
+  }
+
+  .workspace-heading h1 {
+    font-size: 16px;
+  }
+
+  .workspace-sub {
+    font-size: 11.5px;
+  }
+
+  .header-controls {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .select-wrap {
+    flex: 1;
+    min-width: 120px;
+  }
+
+  .select-wrap select {
+    width: 100%;
+    padding: 6px 8px 6px 30px;
+    font-size: 12.5px;
+    min-width: 0;
+  }
+
+  .live-pill {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .header-controls .btn {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+
+  /* 2-Column compact KPI cards on mobile instead of 4 giant stacked blocks */
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .kpi-card {
+    padding: 9px 10px;
+    gap: 8px;
+    align-items: flex-start;
+  }
+
+  .kpi-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+
+  .kpi-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .kpi-label {
+    font-size: 10.5px;
+  }
+
+  .kpi-value {
+    font-size: 15.5px;
+  }
+
+  .kpi-truncate {
+    font-size: 14px;
+  }
+
+  .kpi-sub {
+    font-size: 10px;
+  }
+
+  .dash-filter-bar,
+  .table-toolbar {
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .search-box {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  .search-box input {
+    padding: 7px 28px 7px 30px;
+    font-size: 13px;
+  }
+
+  .dash-filter-controls,
+  .toolbar-right {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .filter-pill,
+  .key-col-picker {
+    flex: 1 1 calc(50% - 6px);
+    padding: 5px 8px;
+    font-size: 11.5px;
+    justify-content: space-between;
+  }
+
+  .filter-pill select,
+  .key-col-picker select {
+    font-size: 11.5px;
+    max-width: 115px;
+  }
+
+  .chart-card {
+    padding: 10px;
+  }
+
+  .chart-card-head h3 {
+    font-size: 13.5px;
+  }
+
+  .chart-card-head p {
+    font-size: 11px;
+  }
+
+  /* 3 compact circles per row on phones */
+  .circles-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .circle-card {
+    padding: 8px 4px;
+  }
+
+  .circle-label {
+    font-size: 11px;
+    max-width: 88px;
+  }
+
+  .circle-sublabel {
+    font-size: 9.5px;
+  }
+
+  /* 2 year cards per row on phones */
+  .year-circles-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .year-summary-card {
+    padding: 10px 8px;
+  }
+
+  .compare-slot {
+    min-width: 100%;
+  }
+
+  .swap-btn {
+    align-self: center;
+    transform: rotate(90deg);
+  }
+
+  .multiyear-picker-card,
+  .compare-picker-card {
+    padding: 10px;
+  }
+
+  .multiyear-picker-right {
+    width: 100%;
+  }
+
+  .compact-search,
+  .entity-select {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    font-size: 13px;
+  }
+
+  .data-table thead th,
+  .data-table tbody td {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .table-scroll {
+    max-height: calc(100vh - 250px);
+  }
+
+  .mobile-bottom-nav {
+    padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
+  }
+
+  .mobile-nav-btn {
+    min-height: 42px;
+    padding: 4px 2px;
+    font-size: 10px;
+  }
+
+  .login-card {
+    padding: 24px 18px 20px;
+  }
+}
