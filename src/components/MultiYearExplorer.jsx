@@ -32,7 +32,18 @@ import {
 } from '../utils/matching';
 import CircularProgress from './CircularProgress';
 
-const YEAR_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6'];
+const YEAR_COLORS = [
+  '#6366f1',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#06b6d4',
+  '#8b5cf6',
+  '#ef4444',
+  '#14b8a6',
+  '#f97316',
+  '#3b82f6',
+];
 
 export default function MultiYearExplorer({
   managementName,
@@ -49,13 +60,15 @@ export default function MultiYearExplorer({
   );
 
   const activeEntity =
-    selectedEntity && allEntities.some((e) => normalizeKey(e) === normalizeKey(selectedEntity))
+    selectedEntity &&
+    allEntities.some((e) => normalizeKey(e) === normalizeKey(selectedEntity))
       ? selectedEntity
       : allEntities[0] || '';
 
   const [entitySearch, setEntitySearch] = useState('');
   const [yearFilter, setYearFilter] = useState('ALL');
   const [monthFilter, setMonthFilter] = useState('ALL');
+  const [attTypeFilter, setAttTypeFilter] = useState('ALL');
   const [tableSort, setTableSort] = useState({ col: '_year', dir: 'desc' });
 
   const filteredEntityOptions = useMemo(() => {
@@ -68,6 +81,8 @@ export default function MultiYearExplorer({
     if (!activeEntity) return null;
     return buildMultiYearEntityReport(activeEntity, years, allYearsData);
   }, [activeEntity, years, allYearsData]);
+
+  const isOneFour = Boolean(report?.attType?.isOneFourPair);
 
   const tableColumns = useMemo(() => {
     if (!report) return [];
@@ -82,6 +97,11 @@ export default function MultiYearExplorer({
     let rows = report.detailedRows.filter((r) => {
       if (yearFilter !== 'ALL' && r._year !== yearFilter) return false;
       if (monthFilter !== 'ALL' && r._month !== monthFilter) return false;
+      if (attTypeFilter !== 'ALL' && report.attType) {
+        if (normalizeKey(getRowValue(r, report.attType.column)) !== normalizeKey(attTypeFilter)) {
+          return false;
+        }
+      }
       return true;
     });
 
@@ -106,7 +126,7 @@ export default function MultiYearExplorer({
       });
     }
     return rows;
-  }, [report, yearFilter, monthFilter, tableSort]);
+  }, [report, yearFilter, monthFilter, attTypeFilter, tableSort]);
 
   function toggleSort(col) {
     setTableSort((prev) =>
@@ -120,7 +140,7 @@ export default function MultiYearExplorer({
     return (
       <div className="empty-state chart-card">
         <Loader2 size={28} className="spin" />
-        <h3>Loading All Years for {managementName}...</h3>
+        <h3>Loading All {years.length} Years for {managementName}...</h3>
         <p>Fetching every year sheet so you can compare attendance year by year.</p>
       </div>
     );
@@ -140,19 +160,24 @@ export default function MultiYearExplorer({
     new Set((report?.detailedRows || []).map((r) => r._month))
   );
 
+  // Show years that actually have data in the line chart to keep it super readable
+  const activeYearsForLine = (report?.yearlySummaries || []).filter(
+    (ys) => ys.monthsPresent > 0
+  );
+
   return (
     <div className="dashboard-container">
       {/* Entity (A1) Picker Header */}
       <div className="multiyear-picker-card">
         <div className="multiyear-picker-left">
           <span className="drawer-eyebrow">
-            Every-Year Attendance Analysis &middot; Key Column: {keyColumn || 'A1'}
+            Every-Year Attendance Analysis &middot; Key (A1): {keyColumn || 'Branch Church'}
           </span>
           <h2>{activeEntity}</h2>
           <p className="workspace-sub">
             Comparing <strong>{activeEntity}</strong> across{' '}
             <strong>{years.length}</strong> year{years.length === 1 ? '' : 's'} in{' '}
-            {managementName} (matched by trimmed, case-insensitive A1 value)
+            {managementName}
           </p>
         </div>
 
@@ -161,7 +186,7 @@ export default function MultiYearExplorer({
             <Search size={14} className="search-icon" />
             <input
               type="text"
-              placeholder={`Filter ${keyColumn || 'A1'} list...`}
+              placeholder={`Search ${keyColumn || 'Branch'}...`}
               value={entitySearch}
               onChange={(e) => setEntitySearch(e.target.value)}
             />
@@ -174,6 +199,7 @@ export default function MultiYearExplorer({
               onSelectEntity(e.target.value);
               setYearFilter('ALL');
               setMonthFilter('ALL');
+              setAttTypeFilter('ALL');
             }}
           >
             {filteredEntityOptions.map((ent) => (
@@ -199,29 +225,41 @@ export default function MultiYearExplorer({
                     : prev.coveragePct
                   : null;
               const delta =
-                prevScore !== null
+                prevScore !== null && ys.monthsPresent > 0 && prev.monthsPresent > 0
                   ? Number((currentScore - prevScore).toFixed(1))
                   : null;
 
               return (
                 <div key={ys.yearId} className="year-summary-card">
                   <CircularProgress
-                    percentage={currentScore}
-                    size={90}
+                    percentage={ys.monthsPresent > 0 ? currentScore : 0}
+                    size={88}
                     strokeWidth={8}
-                    label={`Year ${ys.year}`}
-                    sublabel={`${ys.monthsPresent}/${ys.totalTabs} months`}
+                    label={ys.year}
+                    sublabel={`${ys.monthsPresent}/${ys.totalTabs} mo`}
                   />
                   <div className="year-card-stats">
-                    {report.metricCol && (
-                      <div className="stat-line">
-                        <span>{report.isPctMetric ? 'Avg' : 'Total'} {report.metricCol}:</span>
-                        <strong>
-                          {report.isPctMetric
-                            ? `${ys.metricAvg}%`
-                            : ys.metricTotal.toLocaleString()}
-                        </strong>
-                      </div>
+                    {isOneFour ? (
+                      <>
+                        <div className="stat-line">
+                          <span>1 Att Avg:</span>
+                          <strong>{ys.att1Avg}</strong>
+                          <span>&middot;</span>
+                          <span>4 Att Avg:</span>
+                          <strong>{ys.att4Avg}</strong>
+                        </div>
+                      </>
+                    ) : (
+                      report.metricCol && (
+                        <div className="stat-line">
+                          <span>{report.isPctMetric ? 'Avg' : 'Total'} {report.metricCol}:</span>
+                          <strong>
+                            {report.isPctMetric
+                              ? `${ys.metricAvg}%`
+                              : ys.metricTotal.toLocaleString()}
+                          </strong>
+                        </div>
+                      )
                     )}
                     {delta !== null && (
                       <div
@@ -239,17 +277,21 @@ export default function MultiYearExplorer({
             })}
           </div>
 
-          {/* Multi-Year Charts: YoY Bar + Monthly Overlay Line */}
+          {/* Multi-Year Charts: YoY Grouped Bar + Monthly Overlay Line */}
           <div className="charts-grid-2">
             <div className="chart-card">
               <div className="chart-card-head">
                 <div>
-                  <h3>Year-over-Year Summary ({activeEntity})</h3>
-                  <p>Comparing every year side-by-side</p>
+                  <h3>Year-over-Year Attendance ({activeEntity})</h3>
+                  <p>
+                    {isOneFour
+                      ? 'Monthly average 1 Attendance vs 4 Attendance per year'
+                      : 'Comparing every year side-by-side'}
+                  </p>
                 </div>
               </div>
               <div className="chart-body">
-                <ResponsiveContainer width="100%" height={260}>
+                <ResponsiveContainer width="100%" height={270}>
                   <BarChart
                     data={report.yearlySummaries}
                     margin={{ top: 10, right: 16, left: -8, bottom: 0 }}
@@ -265,22 +307,36 @@ export default function MultiYearExplorer({
                         fontSize: '12.5px',
                       }}
                     />
-                    <Bar
-                      dataKey={
-                        report.yearlySummaries.some((y) => y.avgPct !== null)
-                          ? 'avgPct'
-                          : report.metricCol
-                            ? 'metricTotal'
-                            : 'monthsPresent'
-                      }
-                      name={
-                        report.yearlySummaries.some((y) => y.avgPct !== null)
-                          ? 'Avg Attendance %'
-                          : report.metricCol || 'Months Present'
-                      }
-                      fill="#6366f1"
-                      radius={[8, 8, 0, 0]}
-                    />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                    {isOneFour ? (
+                      <>
+                        <Bar
+                          dataKey="att1Avg"
+                          name="1 Attendance (Avg)"
+                          fill="#6366f1"
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="att4Avg"
+                          name="4 Attendance (Avg)"
+                          fill="#10b981"
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </>
+                    ) : (
+                      <Bar
+                        dataKey={
+                          report.yearlySummaries.some((y) => y.avgPct !== null)
+                            ? 'avgPct'
+                            : report.metricCol
+                              ? 'metricTotal'
+                              : 'monthsPresent'
+                        }
+                        name={report.metricCol || 'Attendance'}
+                        fill="#6366f1"
+                        radius={[6, 6, 0, 0]}
+                      />
+                    )}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -290,11 +346,15 @@ export default function MultiYearExplorer({
               <div className="chart-card-head">
                 <div>
                   <h3>Monthly Trend Across Every Year</h3>
-                  <p>Jan–Dec performance lines overlaid per year</p>
+                  <p>
+                    {isOneFour
+                      ? '1 Attendance (Total) Jan–Dec overlaid across years'
+                      : 'Jan–Dec performance overlaid per year'}
+                  </p>
                 </div>
               </div>
               <div className="chart-body">
-                <ResponsiveContainer width="100%" height={260}>
+                <ResponsiveContainer width="100%" height={270}>
                   <LineChart
                     data={report.multiYearMonthlySeries}
                     margin={{ top: 10, right: 16, left: -8, bottom: 0 }}
@@ -310,16 +370,16 @@ export default function MultiYearExplorer({
                         fontSize: '12.5px',
                       }}
                     />
-                    <Legend wrapperStyle={{ fontSize: '12px' }} />
-                    {report.yearlySummaries.map((ys, idx) => (
+                    <Legend wrapperStyle={{ fontSize: '11.5px' }} />
+                    {activeYearsForLine.map((ys, idx) => (
                       <Line
                         key={ys.yearId}
                         type="monotone"
                         dataKey={ys.year}
                         name={ys.year}
                         stroke={YEAR_COLORS[idx % YEAR_COLORS.length]}
-                        strokeWidth={2.4}
-                        dot={{ r: 3.5 }}
+                        strokeWidth={2.2}
+                        dot={{ r: 3 }}
                         connectNulls
                       />
                     ))}
@@ -334,7 +394,7 @@ export default function MultiYearExplorer({
             <div className="chart-card-head">
               <div>
                 <h3>All Records for {activeEntity} ({filteredDetailedRows.length})</h3>
-                <p>Filter by year or month and click any column header to sort</p>
+                <p>Filter by year, month, or attendance type — click any header to sort</p>
               </div>
               <div className="dash-filter-controls">
                 <div className="filter-pill">
@@ -367,6 +427,20 @@ export default function MultiYearExplorer({
                     ))}
                   </select>
                 </div>
+
+                {isOneFour && (
+                  <div className="filter-pill">
+                    <span>Type:</span>
+                    <select
+                      value={attTypeFilter}
+                      onChange={(e) => setAttTypeFilter(e.target.value)}
+                    >
+                      <option value="ALL">All (1 &amp; 4)</option>
+                      <option value="1">1 Attendance</option>
+                      <option value="4">4 Attendance</option>
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 

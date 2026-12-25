@@ -1,5 +1,6 @@
 import {
   extractColumns,
+  extractShortYear,
   getA1Value,
   getRowValue,
   normalizeKey,
@@ -8,15 +9,57 @@ import {
 } from './matching';
 
 /**
- * Inspect rows to discover numeric columns, percentage columns, and filterable categorical columns.
+ * Detect if the sheet uses the "1 Attendance / 4 Attendance" paired-row model
+ * (e.g. Column B header contains "1 attendance" or "4 attendance" with values 1 and 4).
+ */
+export function detectAttendanceTypeColumn(columns = [], rows = []) {
+  for (const col of columns) {
+    const low = normalizeKey(col);
+    if (
+      (low.includes('1') && low.includes('4') && low.includes('attend')) ||
+      low === 'attendance type' ||
+      low === 'type'
+    ) {
+      const vals = new Set(
+        rows
+          .map((r) => normalizeKey(getRowValue(r, col)))
+          .filter(Boolean)
+      );
+      if (vals.size >= 1 && vals.size <= 6) {
+        return {
+          column: col,
+          values: Array.from(vals).sort((a, b) => a.localeCompare(b)),
+          isOneFourPair: vals.has('1') && vals.has('4'),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Inspect rows to discover numeric columns, percentage columns, attendance-type column,
+ * and filterable categorical columns.
  */
 export function analyzeSchema(rows = [], keyColumn = '') {
   const columns = extractColumns(rows);
+  const attType = detectAttendanceTypeColumn(columns, rows);
   const numericCols = [];
   const percentCols = [];
   const categoricalCols = [];
 
   for (const col of columns) {
+    const isKey = normalizeKey(col) === normalizeKey(keyColumn);
+    const isAttType = attType && normalizeKey(col) === normalizeKey(attType.column);
+
+    if (isAttType) {
+      categoricalCols.push({
+        column: col,
+        values: attType.values,
+      });
+      continue;
+    }
+
     let numCount = 0;
     let pctHintCount = 0;
     let nonEmpty = 0;
@@ -39,7 +82,6 @@ export function analyzeSchema(rows = [], keyColumn = '') {
 
     if (nonEmpty === 0) continue;
     const colLower = normalizeKey(col);
-    const isKey = normalizeKey(col) === normalizeKey(keyColumn);
 
     if (numCount / nonEmpty >= 0.6 && !isKey) {
       numericCols.push(col);
@@ -60,15 +102,17 @@ export function analyzeSchema(rows = [], keyColumn = '') {
     }
   }
 
-  // Pick the best default metric: prefer a percentage column, else "Present" / "Attendance" / "Total", else first numeric
+  // Prefer "Total" column first for branch attendance sheets, then %, then Present/Count
   const preferredMetric =
+    numericCols.find((c) => normalizeKey(c) === 'total') ||
     percentCols[0] ||
-    numericCols.find((c) => /present|attend|total|score|count/i.test(c)) ||
+    numericCols.find((c) => /total|present|attend|score|count/i.test(c)) ||
     numericCols[0] ||
     '';
 
   return {
     columns,
+    attType,
     numericCols,
     percentCols,
     categoricalCols,
@@ -76,54 +120,6 @@ export function analyzeSchema(rows = [], keyColumn = '') {
   };
 }
 
-/**
- * Compute a row's attendance percentage if possible:
- * 1) Direct percentage column (e.g. "Attendance %")
- * 2) Computed from Present / Working Days (or Present / Total)
- * 3) Otherwise null
- */
-export function extractRowPercentage(row, percentCols = [], numericCols = []) {
-  for (const pc of percentCols) {
-    const raw = getRowValue(row, pc);
-    let n = parseNumber(raw);
-    if (n !== null) {
-      // Handle Google Sheets decimal percentages like 0.92 -> 92
-      if (typeof raw === 'number' && n > 0 && n <= 1) n = n * 100;
-      return Math.max(0, Math.min(100, Number(n.toFixed(1))));
-    }
-  }
-
-  const presentCol = numericCols.find((c) => /^present|attended/i.test(c.trim()));
-  const totalCol = numericCols.find((c) =>
-    /working|total\s*days|days|max|target/i.test(c.trim())
-  );
-  if (presentCol && totalCol) {
-    const p = parseNumber(getRowValue(row, presentCol));
-    const t = parseNumber(getRowValue(row, totalCol));
-    if (p !== null && t !== null && t > 0) {
-      return Math.max(0, Math.min(100, Number(((p / t) * 100).toFixed(1))));
-    }
-  }
-
-  // Check if row has Present + Absent (+ Leave)
-  const absentCol = numericCols.find((c) => /^absent/i.test(c.trim()));
-  if (presentCol && absentCol) {
-    const p = parseNumber(getRowValue(row, presentCol)) || 0;
-    const a = parseNumber(getRowValue(row, absentCol)) || 0;
-    const leaveCol = numericCols.find((c) => /^leave/i.test(c.trim()));
-    const l = leaveCol ? parseNumber(getRowValue(row, leaveCol)) || 0 : 0;
-    const denom = p + a + l;
-    if (denom > 0) {
-      return Math.max(0, Math.min(100, Number(((p / denom) * 100).toFixed(1))));
-    }
-  }
-
-  return null;
-}
-
-/**
- * Extract a normalized numeric metric from a row (handling 0..1 decimal percentages).
- */
 export function extractMetricValue(row, metricCol, percentCols = []) {
   if (!metricCol) return null;
   const raw = getRowValue(row, metricCol);
@@ -140,30 +136,63 @@ export function extractMetricValue(row, metricCol, percentCols = []) {
   return Number(n.toFixed(2));
 }
 
+export function extractRowPercentage(row, percentCols = [], numericCols = []) {
+  for (const pc of percentCols) {
+    const raw = getRowValue(row, pc);
+    let n = parseNumber(raw);
+    if (n !== null) {
+      if (typeof raw === 'number' && n > 0 && n <= 1) n = n * 100;
+      return Math.max(0, Math.min(100, Number(n.toFixed(1))));
+    }
+  }
+
+  const presentCol = numericCols.find((c) => /^present|attended/i.test(c.trim()));
+  const totalCol = numericCols.find((c) =>
+    /working|total\s*days|days|max|target/i.test(c.trim())
+  );
+  if (presentCol && totalCol) {
+    const p = parseNumber(getRowValue(row, presentCol));
+    const t = parseNumber(getRowValue(row, totalCol));
+    if (p !== null && t !== null && t > 0) {
+      return Math.max(0, Math.min(100, Number(((p / t) * 100).toFixed(1))));
+    }
+  }
+  return null;
+}
+
 /**
- * Build monthly summary points (Jan-Dec) for charts.
+ * Build monthly summary series (Jan-Dec).
+ * When 1 Attendance / 4 Attendance column exists, splits into `att1` and `att4` series!
  */
-export function buildMonthlySeries(sheetData, metricCol, percentCols = [], numericCols = []) {
+export function buildMonthlySeries(
+  sheetData,
+  metricCol,
+  percentCols = [],
+  attType = null
+) {
   const tabs = sortMonthTabs(Object.keys(sheetData || {}));
   return tabs.map((month) => {
     const rows = sheetData[month] || [];
     let sum = 0;
     let count = 0;
-    let pctSum = 0;
-    let pctCount = 0;
+    let att1 = 0;
+    let att4 = 0;
 
     for (const row of rows) {
       const mVal = extractMetricValue(row, metricCol, percentCols);
       if (mVal !== null) {
         sum += mVal;
         count += 1;
-      }
-      const pVal = extractRowPercentage(row, percentCols, numericCols);
-      if (pVal !== null) {
-        pctSum += pVal;
-        pctCount += 1;
+        if (attType?.isOneFourPair) {
+          const tVal = normalizeKey(getRowValue(row, attType.column));
+          if (tVal === '1') att1 += mVal;
+          else if (tVal === '4') att4 += mVal;
+        }
       }
     }
+
+    const regularityPct =
+      att1 > 0 ? Number(((att4 / att1) * 100).toFixed(1)) : null;
 
     return {
       month,
@@ -171,20 +200,24 @@ export function buildMonthlySeries(sheetData, metricCol, percentCols = [], numer
       rows: rows.length,
       sum: Number(sum.toFixed(1)),
       avg: count > 0 ? Number((sum / count).toFixed(1)) : 0,
-      avgPct: pctCount > 0 ? Number((pctSum / pctCount).toFixed(1)) : null,
+      att1: Number(att1.toFixed(1)),
+      att4: Number(att4.toFixed(1)),
+      regularityPct,
     };
   });
 }
 
 /**
- * Aggregate by A1 entity across a list of rows (single month or all months in a year).
+ * Aggregate by A1 entity (e.g. Branch Church: Nellore, Gudur, etc.).
+ * Computes 1 Attendance, 4 Attendance, and 4-Week Regularity % (4 Att / 1 Att * 100)!
  */
 export function buildEntityLeaderboard(
   rows = [],
   keyColumn = '',
   metricCol = '',
   percentCols = [],
-  numericCols = []
+  numericCols = [],
+  attType = null
 ) {
   const map = new Map();
 
@@ -200,6 +233,10 @@ export function buildEntityLeaderboard(
         entries: 0,
         metricSum: 0,
         metricCount: 0,
+        att1Sum: 0,
+        att1Count: 0,
+        att4Sum: 0,
+        att4Count: 0,
         pctSum: 0,
         pctCount: 0,
       });
@@ -212,6 +249,17 @@ export function buildEntityLeaderboard(
     if (mVal !== null) {
       bucket.metricSum += mVal;
       bucket.metricCount += 1;
+
+      if (attType?.isOneFourPair) {
+        const tVal = normalizeKey(getRowValue(row, attType.column));
+        if (tVal === '1') {
+          bucket.att1Sum += mVal;
+          bucket.att1Count += 1;
+        } else if (tVal === '4') {
+          bucket.att4Sum += mVal;
+          bucket.att4Count += 1;
+        }
+      }
     }
 
     const pVal = extractRowPercentage(row, percentCols, numericCols);
@@ -228,19 +276,41 @@ export function buildEntityLeaderboard(
         ? Number((item.metricSum / item.metricCount).toFixed(1))
         : 0;
     const totalMetric = Number(item.metricSum.toFixed(1));
+    const att1Avg =
+      item.att1Count > 0 ? Number((item.att1Sum / item.att1Count).toFixed(1)) : 0;
+    const att4Avg =
+      item.att4Count > 0 ? Number((item.att4Sum / item.att4Count).toFixed(1)) : 0;
+
+    // 4-Week Regularity % = (4 Attendance / 1 Attendance) * 100
+    const regularityPct =
+      attType?.isOneFourPair && item.att1Sum > 0
+        ? Math.min(100, Number(((item.att4Sum / item.att1Sum) * 100).toFixed(1)))
+        : null;
+
     const avgPct =
-      item.pctCount > 0 ? Number((item.pctSum / item.pctCount).toFixed(1)) : null;
+      regularityPct !== null
+        ? regularityPct
+        : item.pctCount > 0
+          ? Number((item.pctSum / item.pctCount).toFixed(1))
+          : null;
 
     return {
       ...item,
       avgMetric,
       totalMetric,
-      displayValue: isPctMetric ? avgMetric : totalMetric,
+      att1Sum: Number(item.att1Sum.toFixed(1)),
+      att4Sum: Number(item.att4Sum.toFixed(1)),
+      att1Avg,
+      att4Avg,
+      displayValue: isPctMetric
+        ? avgMetric
+        : attType?.isOneFourPair && item.att1Sum > 0
+          ? item.att1Avg
+          : totalMetric,
       avgPct,
     };
   });
 
-  // Compute share percentage if no direct attendance % exists
   const grandTotal = list.reduce((acc, x) => acc + Math.max(0, x.displayValue), 0);
   return list.map((item) => ({
     ...item,
@@ -252,16 +322,55 @@ export function buildEntityLeaderboard(
 }
 
 /**
- * Build performance tier buckets for the Circle / Donut chart.
+ * Build demographic or distribution data for the Circle / Donut chart.
+ * Automatically detects Adult / Young Adult / Mid & High Sch / Elem & Preschool columns!
  */
-export function buildDistributionBuckets(entities = []) {
+export function buildDemographicOrTierDonut(rows = [], numericCols = [], entities = []) {
+  const findSum = (pattern) => {
+    let total = 0;
+    let matched = false;
+    for (const col of numericCols) {
+      if (pattern.test(col)) {
+        matched = true;
+        for (const r of rows) {
+          const n = parseNumber(getRowValue(r, col));
+          if (n !== null) total += n;
+        }
+      }
+    }
+    return matched ? Math.round(total) : null;
+  };
+
+  const adult = findSum(/^adult\s*\(/i);
+  const youngAdult = findSum(/young\s*adult/i);
+  const midHigh = findSum(/mid\.?\s*&?\s*high/i);
+  const elem = findSum(/elem\.?\s*sch/i);
+  const preschool = findSum(/preschool/i);
+
+  const demoSlices = [
+    { name: 'Adults', value: adult, color: '#6366f1' },
+    { name: 'Young Adults', value: youngAdult, color: '#10b981' },
+    { name: 'Mid & High School', value: midHigh, color: '#f59e0b' },
+    { name: 'Elem. School', value: elem, color: '#06b6d4' },
+    { name: 'Preschoolers', value: preschool, color: '#ec4899' },
+  ].filter((s) => s.value !== null && s.value > 0);
+
+  if (demoSlices.length >= 2) {
+    return {
+      title: 'Demographic Breakdown (Circle)',
+      subtitle: 'Attendance share across age groups',
+      slices: demoSlices,
+    };
+  }
+
+  // Fallback to performance tiers or top entities
   const hasPct = entities.some((e) => e.avgPct !== null);
   if (hasPct) {
     const tiers = [
-      { name: '90% – 100% (Excellent)', value: 0, color: '#10b981' },
-      { name: '75% – 89% (Good)', value: 0, color: '#6366f1' },
-      { name: '50% – 74% (Average)', value: 0, color: '#f59e0b' },
-      { name: 'Below 50% (Attention)', value: 0, color: '#ef4444' },
+      { name: '90% – 100%', value: 0, color: '#10b981' },
+      { name: '75% – 89%', value: 0, color: '#6366f1' },
+      { name: '50% – 74%', value: 0, color: '#f59e0b' },
+      { name: 'Below 50%', value: 0, color: '#ef4444' },
     ];
     for (const e of entities) {
       const p = e.avgPct ?? 0;
@@ -270,10 +379,13 @@ export function buildDistributionBuckets(entities = []) {
       else if (p >= 50) tiers[2].value += 1;
       else tiers[3].value += 1;
     }
-    return tiers.filter((t) => t.value > 0);
+    return {
+      title: 'Attendance Rate Distribution (Circle)',
+      subtitle: 'Breakdown by percentage tier',
+      slices: tiers.filter((t) => t.value > 0),
+    };
   }
 
-  // Fallback: top 5 entities + Others by numeric value
   const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#94a3b8'];
   const sorted = [...entities].sort((a, b) => b.displayValue - a.displayValue);
   const top = sorted.slice(0, 5).map((e, i) => ({
@@ -281,12 +393,11 @@ export function buildDistributionBuckets(entities = []) {
     value: e.displayValue || e.entries,
     color: palette[i % palette.length],
   }));
-  const rest = sorted.slice(5);
-  if (rest.length > 0) {
-    const restSum = rest.reduce((acc, e) => acc + (e.displayValue || e.entries), 0);
-    top.push({ name: `Others (${rest.length})`, value: Number(restSum.toFixed(1)), color: palette[5] });
-  }
-  return top.filter((t) => t.value > 0);
+  return {
+    title: 'Entity Share (Circle)',
+    subtitle: 'Top entries by volume',
+    slices: top.filter((t) => t.value > 0),
+  };
 }
 
 /**
@@ -310,13 +421,14 @@ export function collectAllEntitiesAcrossYears(allYearsData = {}) {
 }
 
 /**
- * Build full multi-year analytics for one A1 entity (e.g. "Nellore") across every year.
+ * Build full multi-year analytics for one A1 entity (e.g. "Nellore") across every year (2018-2027).
  */
 export function buildMultiYearEntityReport(entityLabel, yearsList = [], allYearsData = {}) {
   const target = normalizeKey(entityLabel);
-  const orderedYears = [...yearsList].sort((a, b) => a.name.localeCompare(b.name));
+  const orderedYears = [...yearsList].sort((a, b) =>
+    extractShortYear(a.name).localeCompare(extractShortYear(b.name))
+  );
 
-  // Gather all rows for this entity to inspect schema
   const allMatchedRows = [];
   for (const y of orderedYears) {
     const sheet = allYearsData[y.id];
@@ -333,17 +445,23 @@ export function buildMultiYearEntityReport(entityLabel, yearsList = [], allYears
   const schema = analyzeSchema(allMatchedRows, extractColumns(allMatchedRows)[0] || '');
   const metricCol = schema.preferredMetric;
   const isPctMetric = schema.percentCols.includes(metricCol);
+  const attType = schema.attType;
 
   const yearlySummaries = [];
   const allMonthNamesSet = new Set();
   const detailedRows = [];
 
   for (const y of orderedYears) {
+    const shortYear = extractShortYear(y.name);
     const sheet = allYearsData[y.id] || {};
     const tabs = sortMonthTabs(Object.keys(sheet));
     let monthsPresent = 0;
     let metricSum = 0;
     let metricCount = 0;
+    let att1Sum = 0;
+    let att1Months = 0;
+    let att4Sum = 0;
+    let att4Months = 0;
     let pctSum = 0;
     let pctCount = 0;
     const byMonth = {};
@@ -354,19 +472,39 @@ export function buildMultiYearEntityReport(entityLabel, yearsList = [], allYears
       const hits = rows.filter((r) => normalizeKey(getA1Value(r)) === target);
 
       if (hits.length > 0) {
-        monthsPresent += 1;
         let mValSum = 0;
         let mValCnt = 0;
+        let mAtt1 = 0;
+        let mAtt4 = 0;
         let pSum = 0;
         let pCnt = 0;
+        let hasNonZeroData = false;
 
         for (const r of hits) {
           const mv = extractMetricValue(r, metricCol, schema.percentCols);
           if (mv !== null) {
+            if (mv > 0) hasNonZeroData = true;
             mValSum += mv;
             mValCnt += 1;
             metricSum += mv;
             metricCount += 1;
+
+            if (attType?.isOneFourPair) {
+              const tv = normalizeKey(getRowValue(r, attType.column));
+              if (tv === '1') {
+                mAtt1 += mv;
+                if (mv > 0) {
+                  att1Sum += mv;
+                  att1Months += 1;
+                }
+              } else if (tv === '4') {
+                mAtt4 += mv;
+                if (mv > 0) {
+                  att4Sum += mv;
+                  att4Months += 1;
+                }
+              }
+            }
           }
           const pv = extractRowPercentage(r, schema.percentCols, schema.numericCols);
           if (pv !== null) {
@@ -376,41 +514,80 @@ export function buildMultiYearEntityReport(entityLabel, yearsList = [], allYears
             pctCount += 1;
           }
           detailedRows.push({
-            _year: y.name,
+            _year: shortYear,
             _month: month,
-            _pct: pv,
             ...r,
           });
         }
 
+        if (hasNonZeroData || !metricCol) {
+          monthsPresent += 1;
+        }
+
+        const monthRegPct =
+          attType?.isOneFourPair && mAtt1 > 0
+            ? Number(((mAtt4 / mAtt1) * 100).toFixed(1))
+            : null;
+
         byMonth[month] = {
-          value: mValCnt > 0 ? Number((isPctMetric ? mValSum / mValCnt : mValSum).toFixed(1)) : hits.length,
-          pct: pCnt > 0 ? Number((pSum / pCnt).toFixed(1)) : null,
+          value:
+            attType?.isOneFourPair && mAtt1 > 0
+              ? Number(mAtt1.toFixed(1))
+              : mValCnt > 0
+                ? Number((isPctMetric ? mValSum / mValCnt : mValSum).toFixed(1))
+                : hits.length,
+          att1: Number(mAtt1.toFixed(1)),
+          att4: Number(mAtt4.toFixed(1)),
+          pct: monthRegPct !== null ? monthRegPct : pCnt > 0 ? Number((pSum / pCnt).toFixed(1)) : null,
           count: hits.length,
         };
       }
     }
 
+    const att1Avg = att1Months > 0 ? Number((att1Sum / att1Months).toFixed(1)) : 0;
+    const att4Avg = att4Months > 0 ? Number((att4Sum / att4Months).toFixed(1)) : 0;
+    const regularityPct =
+      attType?.isOneFourPair && att1Sum > 0
+        ? Math.min(100, Number(((att4Sum / att1Sum) * 100).toFixed(1)))
+        : null;
+
     yearlySummaries.push({
       yearId: y.id,
-      year: y.name,
+      year: shortYear,
+      fullYearName: y.name,
       totalTabs: tabs.length,
       monthsPresent,
       coveragePct: tabs.length > 0 ? Math.round((monthsPresent / tabs.length) * 100) : 0,
       metricTotal: Number(metricSum.toFixed(1)),
       metricAvg: metricCount > 0 ? Number((metricSum / metricCount).toFixed(1)) : 0,
-      avgPct: pctCount > 0 ? Number((pctSum / pctCount).toFixed(1)) : null,
+      att1Avg,
+      att4Avg,
+      att1Sum: Number(att1Sum.toFixed(1)),
+      att4Sum: Number(att4Sum.toFixed(1)),
+      avgPct:
+        regularityPct !== null
+          ? regularityPct
+          : pctCount > 0
+            ? Number((pctSum / pctCount).toFixed(1))
+            : null,
       byMonth,
     });
   }
 
-  // Build Month × Year series for Multi-Year Line Graph
   const orderedMonths = sortMonthTabs(Array.from(allMonthNamesSet));
   const multiYearMonthlySeries = orderedMonths.map((month) => {
     const point = { month, shortMonth: month.slice(0, 3) };
     for (const ys of yearlySummaries) {
       const cell = ys.byMonth[month];
-      point[ys.year] = cell ? (cell.pct !== null ? cell.pct : cell.value) : null;
+      point[ys.year] = cell
+        ? attType?.isOneFourPair
+          ? cell.att1 > 0
+            ? cell.att1
+            : null
+          : cell.pct !== null
+            ? cell.pct
+            : cell.value
+        : null;
     }
     return point;
   });
@@ -420,6 +597,7 @@ export function buildMultiYearEntityReport(entityLabel, yearsList = [], allYears
     schema,
     metricCol,
     isPctMetric,
+    attType,
     yearlySummaries,
     multiYearMonthlySeries,
     detailedRows,

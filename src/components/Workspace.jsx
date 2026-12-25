@@ -30,6 +30,7 @@ import {
   getRowValue,
   getA1Value,
   normalizeKey,
+  normalizeSheetData,
   formatCellValue,
 } from '../utils/matching';
 import { analyzeSchema } from '../utils/analytics';
@@ -135,7 +136,7 @@ export default function Workspace({
           { action: 'getSheetData', fileId: yearObj.id, idToken },
           { demoMode }
         );
-        const data = res.data || {};
+        const data = normalizeSheetData(res.data || {});
         setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: data }));
         const tabs = sortMonthTabs(Object.keys(data));
         if (tabs.length > 0) {
@@ -169,7 +170,7 @@ export default function Workspace({
             { action: 'getSheetData', fileId: y.id, idToken },
             { demoMode }
           );
-          return [y.id, res.data || {}];
+          return [y.id, normalizeSheetData(res.data || {})];
         })
       );
       setAllYearsCache((prev) => {

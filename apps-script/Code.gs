@@ -190,13 +190,31 @@ function doPost(e) {
           const headers = data[0].map(function (h) {
             return String(h).trim();
           });
-          result[sheet.getName()] = data.slice(1).map(function (row) {
-            const obj = {};
-            headers.forEach(function (h, i) {
-              if (h) obj[h] = row[i];
+          var lastA1 = "";
+          result[sheet.getName()] = data.slice(1).reduce(function (acc, row) {
+            var hasValue = row.some(function (cell) {
+              return cell !== "" && cell !== null && cell !== undefined;
             });
-            return obj;
-          });
+            if (!hasValue) return acc;
+
+            var obj = {};
+            headers.forEach(function (h, i) {
+              if (!h) return;
+              if (i === 0) {
+                var val = String(row[0] || "").trim();
+                if (val) {
+                  lastA1 = val;
+                  obj[h] = val;
+                } else {
+                  obj[h] = lastA1;
+                }
+              } else {
+                obj[h] = row[i];
+              }
+            });
+            acc.push(obj);
+            return acc;
+          }, []);
         } else {
           result[sheet.getName()] = [];
         }

@@ -1,6 +1,8 @@
 /**
  * Index-independent, case-insensitive, trimmed row matching utilities.
- * In every Google Sheet, Column A (header in cell A1) is the primary key column.
+ * In every Google Sheet, Column A (header in cell A1, e.g. "Branch Church")
+ * is the primary key column. Also handles vertically merged Column A cells
+ * (e.g., A2:A3 merged for "1 Attendance" and "4 Attendance" rows).
  */
 
 export const MONTH_ORDER = [
@@ -39,6 +41,11 @@ export function normalizeKey(value) {
   return String(value).trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export function extractShortYear(yearName = '') {
+  const match = String(yearName).match(/\b(19|20)\d{2}\b/);
+  return match ? match[0] : String(yearName).trim();
+}
+
 export function sortMonthTabs(tabNames = []) {
   return [...tabNames].sort((a, b) => {
     const idxA = getMonthIndex(a);
@@ -64,6 +71,52 @@ export function getMonthIndex(tabName) {
     }
   }
   return -1;
+}
+
+/**
+ * Forward-fill vertically merged Column A cells (e.g. A2:A3 for "Nellore" across
+ * row 2 "1 Attendance" and row 3 "4 Attendance") and drop completely blank rows.
+ */
+export function normalizeSheetData(rawSheetData = {}) {
+  const normalized = {};
+
+  for (const [tabName, rows] of Object.entries(rawSheetData || {})) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      normalized[tabName] = [];
+      continue;
+    }
+
+    const firstColKey = Object.keys(rows[0] || {})[0];
+    let lastA1 = '';
+    const cleanedRows = [];
+
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const values = Object.values(row);
+      const hasAnyValue = values.some(
+        (v) => v !== null && v !== undefined && String(v).trim() !== ''
+      );
+      if (!hasAnyValue) continue;
+
+      const copy = { ...row };
+      if (firstColKey) {
+        const rawA1 = copy[firstColKey];
+        if (rawA1 !== null && rawA1 !== undefined && String(rawA1).trim() !== '') {
+          lastA1 = String(rawA1).trim();
+          copy[firstColKey] = lastA1;
+        } else if (lastA1) {
+          // Inherit merged Column A value from row above
+          copy[firstColKey] = lastA1;
+        }
+      }
+
+      cleanedRows.push(copy);
+    }
+
+    normalized[tabName] = cleanedRows;
+  }
+
+  return normalized;
 }
 
 /**
@@ -120,32 +173,6 @@ export function getA1Value(row, preferredKeyColumn = '') {
 }
 
 /**
- * Find all records matching a given A1 key value across EVERY month tab in a year sheet,
- * strictly by normalized key value (never by row index).
- */
-export function findEntityAcrossMonths(sheetData, keyColumn, rawKeyValue) {
-  const targetKey = normalizeKey(rawKeyValue);
-  if (!targetKey || !sheetData) return [];
-
-  const orderedTabs = sortMonthTabs(Object.keys(sheetData));
-  const timeline = [];
-
-  for (const month of orderedTabs) {
-    const rows = sheetData[month] || [];
-    const matches = rows.filter(
-      (row) => normalizeKey(getA1Value(row, keyColumn)) === targetKey
-    );
-    timeline.push({
-      month,
-      found: matches.length > 0,
-      records: matches,
-    });
-  }
-
-  return timeline;
-}
-
-/**
  * Search & filter rows by query and optional column filters.
  */
 export function filterRows(
@@ -182,7 +209,6 @@ export function parseNumber(val) {
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
   const str = String(val).trim();
   if (!str) return null;
-  // Avoid parsing dates like "2026-01-15" as numbers
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return null;
   const cleaned = str.replace(/,/g, '').replace(/%$/, '').trim();
   if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
