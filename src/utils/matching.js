@@ -217,10 +217,36 @@ export function parseNumber(val) {
 }
 
 /**
+ * Check if a cell string is a spreadsheet formula error like #DIV/0!, #N/A, #VALUE!
+ */
+export function isSheetFormulaError(val) {
+  if (typeof val !== 'string') return false;
+  return /^#(DIV\/0!|N\/A|VALUE!|REF!|NAME\?|NUM!|NULL!|ERROR!)$/i.test(val.trim());
+}
+
+/**
+ * Check if a row has any meaningful non-zero numeric data beyond its A1 key & type column.
+ */
+export function hasRowNumericData(row, keyColumn = '', attTypeCol = '') {
+  if (!row || typeof row !== 'object') return false;
+  const normKey = normalizeKey(keyColumn);
+  const normType = normalizeKey(attTypeCol);
+  for (const [k, v] of Object.entries(row)) {
+    if (k.startsWith('_')) continue;
+    const nk = normalizeKey(k);
+    if (nk === normKey || (normType && nk === normType)) continue;
+    const n = parseNumber(v);
+    if (n !== null && n !== 0) return true;
+  }
+  return false;
+}
+
+/**
  * Format cell value cleanly for display.
  */
 export function formatCellValue(val) {
   if (val === null || val === undefined || val === '') return '—';
+  if (isSheetFormulaError(val)) return '—';
   if (typeof val === 'boolean') return val ? 'Yes' : 'No';
   if (
     typeof val === 'string' &&

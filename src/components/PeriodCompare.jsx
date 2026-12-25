@@ -3,6 +3,8 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  Cell,
+  ReferenceLine,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -18,15 +20,41 @@ import {
   Loader2,
   Calendar,
   Filter,
+  Download,
+  Copy,
+  Check,
+  Sparkles,
+  Zap,
 } from 'lucide-react';
 import {
   extractShortYear,
   getA1Value,
   getRowValue,
+  hasRowNumericData,
   normalizeKey,
   sortMonthTabs,
 } from '../utils/matching';
 import { analyzeSchema, extractMetricValue } from '../utils/analytics';
+
+function findLatestNonEmptyMonth(yearSheet, keyColumn) {
+  const tabs = sortMonthTabs(Object.keys(yearSheet || {}));
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    const rows = yearSheet[tabs[i]] || [];
+    if (rows.some((r) => hasRowNumericData(r, keyColumn))) {
+      return tabs[i];
+    }
+  }
+  return tabs[0] || '';
+}
+
+function yearHasAnyData(yearSheet, keyColumn) {
+  for (const rows of Object.values(yearSheet || {})) {
+    if (Array.isArray(rows) && rows.some((r) => hasRowNumericData(r, keyColumn))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export default function PeriodCompare({
   managementName,
@@ -43,7 +71,6 @@ export default function PeriodCompare({
     [years]
   );
 
-  // Period A (e.g. 2026) and Period B (e.g. 2025)
   const [yearAId, setYearAId] = useState('');
   const [monthA, setMonthA] = useState('');
   const [yearBId, setYearBId] = useState('');
@@ -53,24 +80,37 @@ export default function PeriodCompare({
   const [selectedMetric, setSelectedMetric] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortState, setSortState] = useState({ col: 'valA', dir: 'desc' });
+  const [chartView, setChartView] = useState('grouped'); // 'grouped' | 'delta'
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
-  // Initialize default Year A (latest with data) & Year B (previous year)
+  // Smart auto-init: pick latest year WITH real data + its latest non-empty month vs previous year same month!
   useEffect(() => {
     if (!orderedYears.length) return;
-    if (!yearAId || !orderedYears.some((y) => y.id === yearAId)) {
-      // Pick first year that has > 1 tabs or latest
-      const preferredA =
-        orderedYears.find((y) => Object.keys(allYearsData[y.id] || {}).length >= 2) ||
-        orderedYears[0];
-      setYearAId(preferredA.id);
+    if (yearAId && orderedYears.some((y) => y.id === yearAId)) return;
+
+    const activeYears = orderedYears.filter((y) =>
+      yearHasAnyData(allYearsData[y.id], keyColumn)
+    );
+    const pool = activeYears.length ? activeYears : orderedYears;
+    const bestA = pool[0];
+    const bestB = pool[1] || orderedYears[1] || bestA;
+
+    if (bestA) {
+      setYearAId(bestA.id);
+      const latestM = findLatestNonEmptyMonth(allYearsData[bestA.id], keyColumn);
+      if (latestM) setMonthA(latestM);
+
+      if (bestB) {
+        setYearBId(bestB.id);
+        const monthsOfB = sortMonthTabs(Object.keys(allYearsData[bestB.id] || {}));
+        if (latestM && monthsOfB.includes(latestM)) {
+          setMonthB(latestM);
+        } else {
+          setMonthB(findLatestNonEmptyMonth(allYearsData[bestB.id], keyColumn) || 'ALL');
+        }
+      }
     }
-    if (!yearBId || !orderedYears.some((y) => y.id === yearBId)) {
-      const idxA = orderedYears.findIndex((y) => y.id === yearAId);
-      const fallbackB =
-        orderedYears[idxA >= 0 && idxA + 1 < orderedYears.length ? idxA + 1 : Math.min(1, orderedYears.length - 1)];
-      if (fallbackB) setYearBId(fallbackB.id);
-    }
-  }, [orderedYears, allYearsData, yearAId, yearBId]);
+  }, [orderedYears, allYearsData, yearAId, keyColumn]);
 
   const monthsA = useMemo(
     () => sortMonthTabs(Object.keys(allYearsData[yearAId] || {})),
@@ -82,30 +122,36 @@ export default function PeriodCompare({
   );
 
   useEffect(() => {
-    if (monthsA.length && !monthsA.includes(monthA)) {
-      setMonthA(monthsA[0]);
+    if (monthsA.length && monthA !== 'ALL' && !monthsA.includes(monthA)) {
+      setMonthA(findLatestNonEmptyMonth(allYearsData[yearAId], keyColumn) || monthsA[0]);
     }
-  }, [monthsA, monthA]);
+  }, [monthsA, monthA, allYearsData, yearAId, keyColumn]);
 
   useEffect(() => {
-    if (monthsB.length && !monthsB.includes(monthB)) {
-      // Match the same month as Period A by default (e.g. Dec vs Dec!)
+    if (monthsB.length && monthB !== 'ALL' && !monthsB.includes(monthB)) {
       if (monthA && monthsB.includes(monthA)) {
         setMonthB(monthA);
       } else {
-        setMonthB(monthsB[0]);
+        setMonthB(findLatestNonEmptyMonth(allYearsData[yearBId], keyColumn) || monthsB[0]);
       }
     }
-  }, [monthsB, monthB, monthA]);
+  }, [monthsB, monthB, monthA, allYearsData, yearBId, keyColumn]);
 
-  const rowsA = useMemo(
-    () => (allYearsData[yearAId]?.[monthA] || []),
-    [allYearsData, yearAId, monthA]
-  );
-  const rowsB = useMemo(
-    () => (allYearsData[yearBId]?.[monthB] || []),
-    [allYearsData, yearBId, monthB]
-  );
+  const rowsA = useMemo(() => {
+    const sheet = allYearsData[yearAId] || {};
+    if (monthA === 'ALL') {
+      return Object.values(sheet).flat();
+    }
+    return sheet[monthA] || [];
+  }, [allYearsData, yearAId, monthA]);
+
+  const rowsB = useMemo(() => {
+    const sheet = allYearsData[yearBId] || {};
+    if (monthB === 'ALL') {
+      return Object.values(sheet).flat();
+    }
+    return sheet[monthB] || [];
+  }, [allYearsData, yearBId, monthB]);
 
   const schema = useMemo(
     () => analyzeSchema([...rowsA, ...rowsB], keyColumn),
@@ -124,10 +170,9 @@ export default function PeriodCompare({
   const yearBLabel = extractShortYear(
     orderedYears.find((y) => y.id === yearBId)?.name || ''
   );
-  const labelA = `${yearALabel} ${monthA}`.trim() || 'Period A';
-  const labelB = `${yearBLabel} ${monthB}`.trim() || 'Period B';
+  const labelA = `${yearALabel} ${monthA === 'ALL' ? 'Full Year' : monthA}`.trim() || 'Period A';
+  const labelB = `${yearBLabel} ${monthB === 'ALL' ? 'Full Year' : monthB}`.trim() || 'Period B';
 
-  // Aggregate Period A and Period B by normalized A1 key (Branch Church)
   const comparisonRows = useMemo(() => {
     const map = new Map();
 
@@ -200,8 +245,69 @@ export default function PeriodCompare({
     const diff = Number((sumA - sumB).toFixed(1));
     const pct =
       sumB > 0 ? Number((((sumA - sumB) / sumB) * 100).toFixed(1)) : sumA > 0 ? 100 : 0;
-    return { sumA, sumB, diff, pct };
+
+    let grew = 0;
+    let dropped = 0;
+    let flat = 0;
+    let topGainer = null;
+    let topDropper = null;
+
+    for (const r of filteredRows) {
+      if (r.diff > 0) {
+        grew += 1;
+        if (!topGainer || r.diff > topGainer.diff) topGainer = r;
+      } else if (r.diff < 0) {
+        dropped += 1;
+        if (!topDropper || r.diff < topDropper.diff) topDropper = r;
+      } else {
+        flat += 1;
+      }
+    }
+
+    return { sumA, sumB, diff, pct, grew, dropped, flat, topGainer, topDropper };
   }, [filteredRows]);
+
+  function applyPreset(preset) {
+    const activeYears = orderedYears.filter((y) =>
+      yearHasAnyData(allYearsData[y.id], keyColumn)
+    );
+    const pool = activeYears.length ? activeYears : orderedYears;
+    if (!pool.length) return;
+    const latestY = pool[0];
+    const prevY = pool[1] || latestY;
+
+    if (preset === 'full_yoy') {
+      setYearAId(latestY.id);
+      setMonthA('ALL');
+      setYearBId(prevY.id);
+      setMonthB('ALL');
+      return;
+    }
+
+    const latestM = findLatestNonEmptyMonth(allYearsData[latestY.id], keyColumn);
+    if (preset === 'month_yoy') {
+      setYearAId(latestY.id);
+      setMonthA(latestM || 'ALL');
+      setYearBId(prevY.id);
+      const bTabs = sortMonthTabs(Object.keys(allYearsData[prevY.id] || {}));
+      setMonthB(latestM && bTabs.includes(latestM) ? latestM : 'ALL');
+      return;
+    }
+
+    if (preset === 'mom') {
+      const aTabs = sortMonthTabs(Object.keys(allYearsData[latestY.id] || {}));
+      const idx = aTabs.indexOf(latestM);
+      setYearAId(latestY.id);
+      setMonthA(latestM || aTabs[0] || '');
+      if (idx > 0) {
+        setYearBId(latestY.id);
+        setMonthB(aTabs[idx - 1]);
+      } else {
+        setYearBId(prevY.id);
+        setMonthB(findLatestNonEmptyMonth(allYearsData[prevY.id], keyColumn) || 'ALL');
+      }
+    }
+  }
 
   function handleSwap() {
     setYearAId(yearBId);
@@ -218,6 +324,49 @@ export default function PeriodCompare({
     );
   }
 
+  function handleExportCsv() {
+    if (!filteredRows.length) return;
+    const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [keyColumn || 'Branch Church', labelA, labelB, 'Difference', 'Change %'];
+    const lines = [
+      headers.map(escape).join(','),
+      ...filteredRows.map((r) =>
+        [r.label, r.valA, r.valB, r.diff, `${r.pctChange}%`].map(escape).join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${managementName || 'compare'}_${labelA}_vs_${labelB}.csv`.replace(/\s+/g, '_');
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleCopySummary() {
+    const lines = [
+      `🔄 *${managementName} Comparison: ${labelA} vs ${labelB}*`,
+      `• ${labelA}: *${totals.sumA.toLocaleString()}*`,
+      `• ${labelB}: *${totals.sumB.toLocaleString()}*`,
+      `• Net Change: *${totals.diff >= 0 ? '+' : ''}${totals.diff}* (${totals.pct >= 0 ? '+' : ''}${totals.pct}%)`,
+      `• Branches: ${totals.grew} grew 📈 · ${totals.dropped} dropped 📉 · ${totals.flat} flat`,
+      totals.topGainer
+        ? `• Top Gainer: *${totals.topGainer.label}* (+${totals.topGainer.diff} / +${totals.topGainer.pctChange}%)`
+        : '',
+      totals.topDropper
+        ? `• Needs Attention: *${totals.topDropper.label}* (${totals.topDropper.diff} / ${totals.topDropper.pctChange}%)`
+        : '',
+    ].filter(Boolean);
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      window.prompt('Copy comparison summary:', text);
+    }
+  }
+
   if (loadingAllYears) {
     return (
       <div className="empty-state chart-card">
@@ -230,6 +379,37 @@ export default function PeriodCompare({
 
   return (
     <div className="dashboard-container">
+      {/* Quick 1-Tap Comparison Presets */}
+      <div className="presets-bar">
+        <span className="insights-title">
+          <Zap size={14} />
+          Quick Compare
+        </span>
+        <div className="presets-chips">
+          <button
+            type="button"
+            className="preset-pill"
+            onClick={() => applyPreset('month_yoy')}
+          >
+            Latest Month YoY
+          </button>
+          <button
+            type="button"
+            className="preset-pill"
+            onClick={() => applyPreset('full_yoy')}
+          >
+            Full Year vs Last Year
+          </button>
+          <button
+            type="button"
+            className="preset-pill"
+            onClick={() => applyPreset('mom')}
+          >
+            Latest vs Previous Month
+          </button>
+        </div>
+      </div>
+
       {/* Period A vs Period B Picker */}
       <div className="compare-picker-card">
         <div className="compare-slot compare-slot-a">
@@ -251,9 +431,12 @@ export default function PeriodCompare({
               value={monthA}
               onChange={(e) => {
                 setMonthA(e.target.value);
-                if (monthsB.includes(e.target.value)) setMonthB(e.target.value);
+                if (e.target.value === 'ALL' || monthsB.includes(e.target.value)) {
+                  setMonthB(e.target.value);
+                }
               }}
             >
+              <option value="ALL">Full Year (All Months)</option>
               {monthsA.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -291,6 +474,7 @@ export default function PeriodCompare({
               value={monthB}
               onChange={(e) => setMonthB(e.target.value)}
             >
+              <option value="ALL">Full Year (All Months)</option>
               {monthsB.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -301,7 +485,7 @@ export default function PeriodCompare({
         </div>
       </div>
 
-      {/* Filter Toolbar */}
+      {/* Filter & Export Toolbar */}
       <div className="dash-filter-bar">
         <div className="search-box">
           <Search size={15} className="search-icon" />
@@ -345,8 +529,57 @@ export default function PeriodCompare({
               </select>
             </div>
           )}
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact"
+            onClick={handleCopySummary}
+            title="Copy comparison summary for WhatsApp"
+          >
+            {copiedSummary ? <Check size={14} /> : <Copy size={14} />}
+            <span>{copiedSummary ? 'Copied!' : 'Summary'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact"
+            onClick={handleExportCsv}
+            disabled={!filteredRows.length}
+            title="Export comparison table to CSV"
+          >
+            <Download size={14} />
+            <span>CSV</span>
+          </button>
         </div>
       </div>
+
+      {/* Win / Loss & Top Gainer Insights */}
+      {filteredRows.length > 0 && (
+        <div className="insights-ribbon">
+          <span className="insights-title">
+            <Sparkles size={14} />
+            Compare Insights
+          </span>
+          <div className="insights-chips">
+            <span className="insight-chip chip-emerald">
+              📈 <strong>{totals.grew}</strong> Grew
+            </span>
+            <span className="insight-chip chip-amber">
+              📉 <strong>{totals.dropped}</strong> Dropped
+            </span>
+            {totals.topGainer && (
+              <span className="insight-chip chip-indigo">
+                Top Gainer: <strong>{totals.topGainer.label}</strong> (+{totals.topGainer.diff})
+              </span>
+            )}
+            {totals.topDropper && (
+              <span className="insight-chip chip-pink">
+                Biggest Drop: <strong>{totals.topDropper.label}</strong> ({totals.topDropper.diff})
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Comparison KPI Cards */}
       <div className="kpi-grid">
@@ -399,14 +632,34 @@ export default function PeriodCompare({
         </div>
       </div>
 
-      {/* Side-by-Side Comparison Bar Graph */}
+      {/* Comparison Graph with Side-by-Side vs Net Change Switcher */}
       <div className="chart-card">
         <div className="chart-card-head">
           <div>
             <h3>
               {labelA} vs {labelB} ({activeMetric || 'Total'})
             </h3>
-            <p>Branch-by-branch comparison graph</p>
+            <p>
+              {chartView === 'delta'
+                ? 'Net gain (green) vs drop (red) per branch'
+                : 'Branch-by-branch comparison graph'}
+            </p>
+          </div>
+          <div className="mini-toggle-group" role="group" aria-label="Comparison Chart Mode">
+            <button
+              type="button"
+              className={`mini-toggle-btn ${chartView === 'grouped' ? 'active' : ''}`}
+              onClick={() => setChartView('grouped')}
+            >
+              Side-by-Side
+            </button>
+            <button
+              type="button"
+              className={`mini-toggle-btn ${chartView === 'delta' ? 'active' : ''}`}
+              onClick={() => setChartView('delta')}
+            >
+              Net Change (+/-)
+            </button>
           </div>
         </div>
         <div className="chart-body">
@@ -431,15 +684,31 @@ export default function PeriodCompare({
                 <YAxis stroke="var(--text-muted)" fontSize={12} />
                 <Tooltip
                   contentStyle={{
-                    background: 'var(--surface)',
+                    background: 'var(--surface-solid)',
                     border: '1px solid var(--border)',
-                    borderRadius: '8px',
+                    borderRadius: '10px',
                     fontSize: '12.5px',
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="valA" name={labelA} fill="#6366f1" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="valB" name={labelB} fill="#94a3b8" radius={[6, 6, 0, 0]} />
+                {chartView === 'delta' ? (
+                  <>
+                    <ReferenceLine y={0} stroke="var(--border-strong)" />
+                    <Bar dataKey="diff" name="Net Change" radius={[6, 6, 0, 0]}>
+                      {filteredRows.map((entry) => (
+                        <Cell
+                          key={entry.key}
+                          fill={entry.diff >= 0 ? '#10b981' : '#ef4444'}
+                        />
+                      ))}
+                    </Bar>
+                  </>
+                ) : (
+                  <>
+                    <Bar dataKey="valA" name={labelA} fill="#6366f1" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="valB" name={labelB} fill="#06b6d4" radius={[6, 6, 0, 0]} />
+                  </>
+                )}
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -501,6 +770,23 @@ export default function PeriodCompare({
                 </tr>
               ))}
             </tbody>
+            {filteredRows.length > 0 && (
+              <tfoot>
+                <tr className="table-summary-row">
+                  <td><strong>Total ({filteredRows.length})</strong></td>
+                  <td><strong>{totals.sumA.toLocaleString()}</strong></td>
+                  <td><strong>{totals.sumB.toLocaleString()}</strong></td>
+                  <td style={{ fontWeight: 700, color: totals.diff >= 0 ? '#10b981' : '#ef4444' }}>
+                    {totals.diff >= 0 ? `+${totals.diff}` : totals.diff}
+                  </td>
+                  <td>
+                    <span className={`delta-badge ${totals.pct >= 0 ? 'delta-up' : 'delta-down'}`}>
+                      {totals.pct >= 0 ? `+${totals.pct}%` : `${totals.pct}%`}
+                    </span>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>

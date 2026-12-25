@@ -16,8 +16,12 @@ import {
   CheckCircle2,
   XCircle,
   FolderPlus,
+  Search,
+  Building2,
+  RotateCcw,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
+import { clearUserCache } from '../services/cache';
 
 export default function AdminPanel({
   idToken,
@@ -35,9 +39,11 @@ export default function AdminPanel({
   const [error, setError] = useState('');
   const [copiedId, setCopiedId] = useState('');
 
-  // Add/Edit User form
+  // Add/Edit User form & search
   const [newEmail, setNewEmail] = useState('');
   const [newAllowed, setNewAllowed] = useState('ALL');
+  const [userSearch, setUserSearch] = useState('');
+  const [cacheCleared, setCacheCleared] = useState(false);
 
   // Create Join Code form
   const [codeMgmt, setCodeMgmt] = useState(managements[0]?.name || 'ALL');
@@ -255,6 +261,21 @@ export default function AdminPanel({
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   }
 
+  function handleClearCache() {
+    clearUserCache();
+    setCacheCleared(true);
+    setTimeout(() => setCacheCleared(false), 2500);
+  }
+
+  const filteredUsers = users.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(u.email || '').toLowerCase().includes(q) ||
+      String(u.allowedManagements || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="dashboard-container">
       <div className="multiyear-picker-card">
@@ -268,15 +289,73 @@ export default function AdminPanel({
             Approve sign-in requests, manage users, and share invite links/codes
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={loadAdminData}
-          disabled={loading}
-        >
-          <RefreshCw size={15} className={loading ? 'spin' : ''} />
-          <span>Refresh</span>
-        </button>
+        <div className="dash-filter-controls">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleClearCache}
+            title="Clear cached Google Sheets data on this device"
+          >
+            <RotateCcw size={14} />
+            <span>{cacheCleared ? 'Cache Cleared!' : 'Clear Cache'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={loadAdminData}
+            disabled={loading}
+          >
+            <RefreshCw size={15} className={loading ? 'spin' : ''} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Admin Quick Stats Strip */}
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-indigo">
+            <Building2 size={18} />
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-label">Managements</span>
+            <strong className="kpi-value">{managements.length}</strong>
+            <span className="kpi-sub">Active Drive folders</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-emerald">
+            <Users size={18} />
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-label">Approved Users</span>
+            <strong className="kpi-value">{users.length}</strong>
+            <span className="kpi-sub">Authorized accounts</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-amber">
+            <Clock size={18} />
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-label">Pending Requests</span>
+            <strong className="kpi-value">{requests.length}</strong>
+            <span className="kpi-sub">Awaiting approval</span>
+          </div>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-pink">
+            <KeyRound size={18} />
+          </div>
+          <div className="kpi-content">
+            <span className="kpi-label">Invite Codes</span>
+            <strong className="kpi-value">{codes.length}</strong>
+            <span className="kpi-sub">Shareable links</span>
+          </div>
+        </div>
       </div>
 
       {error && (
@@ -568,8 +647,18 @@ export default function AdminPanel({
                 </button>
               </form>
 
+              <div className="search-box" style={{ maxWidth: '100%', marginBottom: '10px' }}>
+                <Search size={14} className="search-icon" />
+                <input
+                  type="text"
+                  placeholder="Search approved users by email or management..."
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                />
+              </div>
+
               <div className="users-list">
-                {users.map((u) => (
+                {filteredUsers.map((u) => (
                   <div key={u.email} className="user-row-card">
                     <div className="user-row-info">
                       <strong>{u.email}</strong>

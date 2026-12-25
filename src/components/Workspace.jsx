@@ -22,6 +22,10 @@ import {
   Filter,
   GitCompareArrows,
   ShieldCheck,
+  Columns3,
+  Printer,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
 import { readCache, writeCache } from '../services/cache';
@@ -36,7 +40,21 @@ import {
   normalizeKey,
   normalizeSheetData,
   formatCellValue,
+  hasRowNumericData,
+  parseNumber,
 } from '../utils/matching';
+
+function pickDefaultMonth(sheetObj = {}, keyColumn = '') {
+  const tabs = sortMonthTabs(Object.keys(sheetObj || {}));
+  if (!tabs.length) return '';
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    const rows = sheetObj[tabs[i]] || [];
+    if (rows.some((r) => hasRowNumericData(r, keyColumn))) {
+      return tabs[i];
+    }
+  }
+  return tabs[0];
+}
 
 function pickDefaultYear(list = []) {
   if (!list.length) return null;
@@ -92,6 +110,11 @@ export default function Workspace({
   const [searchQuery, setSearchQuery] = useState('');
   const [keyColumn, setKeyColumn] = useState('');
   const [keyOnlySearch, setKeyOnlySearch] = useState(false);
+  const [hideEmptyTableRows, setHideEmptyTableRows] = useState(false);
+  const [compactTable, setCompactTable] = useState(false);
+  const [hiddenCols, setHiddenCols] = useState([]);
+  const [showColPicker, setShowColPicker] = useState(false);
+  const [copiedTableSummary, setCopiedTableSummary] = useState(false);
   const [columnFilters, setColumnFilters] = useState({});
   const [sortState, setSortState] = useState({ col: '', dir: 'asc' });
   const [error, setError] = useState('');
@@ -189,7 +212,7 @@ export default function Workspace({
         }
         const tabs = sortMonthTabs(Object.keys(cached));
         if (tabs.length > 0 && !cached[selectedMonth]) {
-          setSelectedMonth(tabs[0]);
+          setSelectedMonth(pickDefaultMonth(cached));
         }
         if (!force) {
           // Silent background revalidation without showing skeleton
@@ -220,7 +243,7 @@ export default function Workspace({
         setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: data }));
         const tabs = sortMonthTabs(Object.keys(data));
         if (tabs.length > 0) {
-          setSelectedMonth(tabs[0]);
+          setSelectedMonth(pickDefaultMonth(data));
         }
       } catch (err) {
         if (err.code === 'TOKEN_EXPIRED') {
@@ -449,13 +472,18 @@ export default function Workspace({
   );
 
   const displayRows = useMemo(() => {
-    const filtered = filterRows(
+    let filtered = filterRows(
       currentRows,
       searchQuery,
       keyColumn,
       keyOnlySearch,
       columnFilters
     );
+    if (hideEmptyTableRows) {
+      filtered = filtered.filter((r) =>
+        hasRowNumericData(r, keyColumn, tableSchema.attType?.column)
+      );
+    }
     if (!sortState.col) return filtered;
 
     return [...filtered].sort((a, b) => {
@@ -477,7 +505,82 @@ export default function Workspace({
       }
       return sortState.dir === 'asc' ? cmp : -cmp;
     });
-  }, [currentRows, searchQuery, keyColumn, keyOnlySearch, columnFilters, sortState]);
+  }, [currentRows, searchQuery, keyColumn, keyOnlySearch, hideEmptyTableRows, tableSchema.attType, columnFilters, sortState]);
+
+  const visibleColumns = useMemo(() => {
+    if (!hiddenCols.length) return columns;
+    const hiddenSet = new Set(hiddenCols);
+    const vis = columns.filter((c) => !hiddenSet.has(c) || normalizeKey(c) === normalizeKey(keyColumn));
+    return vis.length ? vis : columns;
+  }, [columns, hiddenCols, keyColumn]);
+
+  const columnTotals = useMemo(() => {
+    const totals = {};
+    for (const col of visibleColumns) {
+      if (normalizeKey(col) === normalizeKey(keyColumn)) continue;
+      if (tableSchema.attType && normalizeKey(col) === normalizeKey(tableSchema.attType.column)) {
+        continue;
+      }
+      const isPct = tableSchema.percentCols.includes(col);
+      let sum = 0;
+      let count = 0;
+      for (const row of displayRows) {
+        const n = parseNumber(getRowValue(row, col));
+        if (n !== null) {
+          sum += n;
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        totals[col] = isPct
+          ? `${(sum / count).toFixed(1)}%`
+          : Number.isInteger(sum)
+            ? sum.toLocaleString()
+            : sum.toFixed(1);
+      }
+    }
+    return totals;
+  }, [visibleColumns, displayRows, keyColumn, tableSchema]);
+
+  function toggleColumnVisibility(col) {
+    setHiddenCols((prev) =>
+      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]
+    );
+  }
+
+  function setEssentialColumnsOnly() {
+    const keep = new Set([
+      normalizeKey(keyColumn),
+      normalizeKey(tableSchema.attType?.column || ''),
+      normalizeKey(tableSchema.preferredMetric || ''),
+    ]);
+    const toHide = columns.filter((c) => {
+      const nc = normalizeKey(c);
+      if (keep.has(nc)) return false;
+      if (nc.includes('total') || nc.includes('rate') || nc.includes('%')) return false;
+      return true;
+    });
+    setHiddenCols(toHide);
+  }
+
+  async function handleCopyTableSummary() {
+    if (!displayRows.length) return;
+    const metricCol = tableSchema.preferredMetric || columns[columns.length - 1];
+    const lines = [
+      `📋 *${selectedMgmt?.name || 'Attendance'} — ${selectedYear?.name || ''} (${selectedMonth})*`,
+      `• Rows: ${displayRows.length}`,
+      metricCol && columnTotals[metricCol]
+        ? `• ${metricCol} Total: *${columnTotals[metricCol]}*`
+        : '',
+    ].filter(Boolean);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedTableSummary(true);
+      setTimeout(() => setCopiedTableSummary(false), 2000);
+    } catch {
+      window.prompt('Copy summary:', lines.join('\n'));
+    }
+  }
 
   function handleSort(col) {
     setSortState((prev) =>
@@ -685,16 +788,36 @@ export default function Workspace({
               </button>
 
               {activeView === 'table' && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={handleExportCsv}
-                  disabled={!displayRows.length}
-                  title="Export visible rows to CSV"
-                >
-                  <Download size={15} />
-                  <span>CSV</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCopyTableSummary}
+                    disabled={!displayRows.length}
+                    title="Copy month summary for WhatsApp"
+                  >
+                    {copiedTableSummary ? <Check size={15} /> : <Copy size={15} />}
+                    <span>{copiedTableSummary ? 'Copied!' : 'Summary'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleExportCsv}
+                    disabled={!displayRows.length}
+                    title="Export visible rows to CSV"
+                  >
+                    <Download size={15} />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => window.print()}
+                    title="Print or Save PDF"
+                  >
+                    <Printer size={15} />
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -929,6 +1052,84 @@ export default function Workspace({
                       <span>A1 only</span>
                     </label>
 
+                    <label className="checkbox-pill">
+                      <input
+                        type="checkbox"
+                        checked={hideEmptyTableRows}
+                        onChange={(e) => setHideEmptyTableRows(e.target.checked)}
+                      />
+                      <span>Hide empty</span>
+                    </label>
+
+                    <label className="checkbox-pill">
+                      <input
+                        type="checkbox"
+                        checked={compactTable}
+                        onChange={(e) => setCompactTable(e.target.checked)}
+                      />
+                      <span>Compact</span>
+                    </label>
+
+                    <div className="col-picker-wrap">
+                      <button
+                        type="button"
+                        className={`btn btn-secondary btn-compact ${hiddenCols.length > 0 ? 'btn-active-outline' : ''}`}
+                        onClick={() => setShowColPicker((s) => !s)}
+                        title="Show or hide table columns"
+                      >
+                        <Columns3 size={14} />
+                        <span>
+                          Columns ({visibleColumns.length}/{columns.length})
+                        </span>
+                      </button>
+
+                      {showColPicker && (
+                        <div className="col-picker-popover">
+                          <div className="col-picker-actions">
+                            <button
+                              type="button"
+                              className="mini-toggle-btn active"
+                              onClick={() => setHiddenCols([])}
+                            >
+                              Show All
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-toggle-btn"
+                              onClick={setEssentialColumnsOnly}
+                            >
+                              Essential Only
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 26, height: 26 }}
+                              onClick={() => setShowColPicker(false)}
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                          <div className="col-picker-list">
+                            {columns.map((col) => {
+                              const isKey = normalizeKey(col) === normalizeKey(keyColumn);
+                              const checked = !hiddenCols.includes(col) || isKey;
+                              return (
+                                <label key={col} className="col-picker-item">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={isKey}
+                                    onChange={() => toggleColumnVisibility(col)}
+                                  />
+                                  <span>{col}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     <span className="row-counter">
                       {displayRows.length} / {currentRows.length} rows
                     </span>
@@ -963,10 +1164,10 @@ export default function Workspace({
                   </div>
                 ) : (
                   <div className="table-scroll">
-                    <table className="data-table">
+                    <table className={`data-table ${compactTable ? 'data-table-compact' : ''}`}>
                       <thead>
                         <tr>
-                          {columns.map((col) => {
+                          {visibleColumns.map((col) => {
                             const isKey = normalizeKey(col) === normalizeKey(keyColumn);
                             const isSorted = sortState.col === col;
                             return (
@@ -997,7 +1198,7 @@ export default function Workspace({
                               onClick={() => handleOpenMultiYearForEntity(keyVal)}
                               title="Click to see every-year attendance dashboard for this entry"
                             >
-                              {columns.map((col) => {
+                              {visibleColumns.map((col) => {
                                 const isKey = normalizeKey(col) === normalizeKey(keyColumn);
                                 const formatted = formatCellValue(getRowValue(row, col));
                                 return (
@@ -1019,6 +1220,23 @@ export default function Workspace({
                           );
                         })}
                       </tbody>
+                      {Object.keys(columnTotals).length > 0 && (
+                        <tfoot>
+                          <tr className="table-summary-row">
+                            {visibleColumns.map((col, idx) => (
+                              <td key={col}>
+                                {idx === 0 ? (
+                                  <strong>Total / Avg ({displayRows.length})</strong>
+                                ) : columnTotals[col] !== undefined ? (
+                                  <strong>{columnTotals[col]}</strong>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                            ))}
+                          </tr>
+                        </tfoot>
+                      )}
                     </table>
                   </div>
                 )}
