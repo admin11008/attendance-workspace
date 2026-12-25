@@ -3,7 +3,6 @@ import { getRuntimeConfig } from './config';
 import { callAppsScript, decodeGoogleJwt, isTokenExpired } from './services/api';
 import LoginScreen from './components/LoginScreen';
 import Workspace from './components/Workspace';
-import WatermarkOverlay from './components/WatermarkOverlay';
 import ConfigModal from './components/ConfigModal';
 
 const SESSION_KEY = 'attendance_workspace_session';
@@ -132,12 +131,6 @@ export default function App() {
 
   return (
     <>
-      {/* Dynamic SVG Watermark — only present while logged in */}
-      <WatermarkOverlay
-        userEmail={session?.user?.email || null}
-        theme={theme}
-      />
-
       {!session ? (
         <LoginScreen
           config={config}

@@ -168,8 +168,7 @@ export default function LoginScreen({
         </button>
 
         <p className="login-footnote">
-          Protected by Google ID Token verification, folder-level access control,
-          and dynamic session watermarking.
+          Protected by Google ID Token verification and folder-level access control.
         </p>
       </div>
     </div>

@@ -1154,17 +1154,8 @@ code {
   }
 }
 
-/* Print Protection: ensure dynamic SVG watermark stays visible in Ctrl+P / PDF export */
+/* Print Styles */
 @media print {
-  #user-watermark {
-    display: block !important;
-    position: fixed !important;
-    inset: 0 !important;
-    z-index: 9999 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
   .topbar,
   .mgmt-sidebar,
   .table-toolbar,
