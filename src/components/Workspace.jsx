@@ -28,6 +28,7 @@ import { readCache, writeCache } from '../services/cache';
 import {
   sortMonthTabs,
   extractColumns,
+  extractShortYear,
   detectKeyColumn,
   filterRows,
   getRowValue,
@@ -36,6 +37,18 @@ import {
   normalizeSheetData,
   formatCellValue,
 } from '../utils/matching';
+
+function pickDefaultYear(list = []) {
+  if (!list.length) return null;
+  const currentYr = new Date().getFullYear();
+  const exactCurrent = list.find((y) => Number(extractShortYear(y.name)) === currentYr);
+  if (exactCurrent) return exactCurrent;
+  const latestNotFuture = list.find((y) => {
+    const n = Number(extractShortYear(y.name));
+    return !Number.isNaN(n) && n <= currentYr;
+  });
+  return latestNotFuture || list[0];
+}
 import { analyzeSchema } from '../utils/analytics';
 const AnalyticsDashboard = lazy(() => import('./AnalyticsDashboard'));
 const MultiYearExplorer = lazy(() => import('./MultiYearExplorer'));
@@ -115,7 +128,9 @@ export default function Workspace({
       if (cachedYears && cachedYears.length > 0) {
         setYears(cachedYears);
         setSelectedYear((prev) =>
-          prev && cachedYears.some((y) => y.id === prev.id) ? prev : cachedYears[0]
+          prev && cachedYears.some((y) => y.id === prev.id)
+            ? prev
+            : pickDefaultYear(cachedYears)
         );
         // Hydrate cached sheet data for all known years instantly (0ms!)
         const hydrated = {};
@@ -144,7 +159,7 @@ export default function Workspace({
         writeCache(user.email, 'years', mgmt.id, list);
         setYears(list);
         setSelectedYear((prev) =>
-          prev && list.some((y) => y.id === prev.id) ? prev : list[0] || null
+          prev && list.some((y) => y.id === prev.id) ? prev : pickDefaultYear(list)
         );
       } catch (err) {
         if (err.code === 'TOKEN_EXPIRED') {
@@ -500,8 +515,8 @@ export default function Workspace({
       {/* Top Header */}
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand-mark">
-            <FileSpreadsheet size={18} />
+          <div className="brand-mark" style={{ background: 'transparent', padding: 0 }}>
+            <img src="/icon.svg" alt="" style={{ width: '100%', height: '100%', borderRadius: '8px' }} />
           </div>
           <div className="brand-text">
             <span className="brand-title">Attendance Workspace</span>
@@ -796,6 +811,7 @@ export default function Workspace({
                 demoMode={demoMode}
                 managements={managements}
                 onSessionExpired={onSessionExpired}
+                onManagementCreated={() => syncLive({ force: true })}
               />
             )}
           </Suspense>

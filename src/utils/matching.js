@@ -42,8 +42,8 @@ export function normalizeKey(value) {
 }
 
 export function extractShortYear(yearName = '') {
-  const match = String(yearName).match(/\b(19|20)\d{2}\b/);
-  return match ? match[0] : String(yearName).trim();
+  const match = String(yearName).match(/(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)/);
+  return match ? match[1] : String(yearName).trim();
 }
 
 export function sortMonthTabs(tabNames = []) {

@@ -551,6 +551,133 @@ function doPost(e) {
         }
         return jsonResponse({ status: "ok" });
       }
+
+      if (action === "adminCreateManagement") {
+        const mgmtName = String(body.managementName || "").trim();
+        const yr = String(body.year || new Date().getFullYear()).trim();
+        const branchesRaw = String(body.branches || "").trim();
+        if (!mgmtName) {
+          return jsonResponse({ error: "Management name is required." });
+        }
+
+        const mainFolder = DriveApp.getFolderById(MAIN_FOLDER_ID);
+        // Reuse existing folder if same name exists, else create new subfolder
+        let targetFolder = null;
+        const existingFolders = mainFolder.getFoldersByName(mgmtName);
+        if (existingFolders.hasNext()) {
+          targetFolder = existingFolders.next();
+        } else {
+          targetFolder = mainFolder.createFolder(mgmtName);
+        }
+
+        const sheetName = mgmtName + "_" + yr + " Attendance";
+        const ss = SpreadsheetApp.create(sheetName);
+        const file = DriveApp.getFileById(ss.getId());
+        targetFolder.addFile(file);
+        try {
+          DriveApp.getRootFolder().removeFile(file);
+        } catch (e) {}
+
+        const headers = [
+          "Branch Church",
+          "1 Attendance/4 Attendance",
+          "Adult(M)",
+          "Adult(F)",
+          "Young Adult(M)",
+          "Young Adult(F)",
+          "Mid. & High Sch. Stu.(M)",
+          "Mid. & High Sch. Stu.(F)",
+          "Mid. Sch. Stu.+",
+          "Elem. Sch. Stu.(M)",
+          "Elem. Sch. Stu.(F)",
+          "Preschooler(M)",
+          "Preschooler(F)",
+          "Pre. & Ele. Schooler",
+          "Total",
+        ];
+        const branchList = branchesRaw
+          ? branchesRaw
+              .split(",")
+              .map(function (b) {
+                return b.trim();
+              })
+              .filter(Boolean)
+          : ["Branch 1", "Branch 2"];
+
+        const months = [
+          "Jan",
+          "Feb",
+          "Mar",
+          "Apr",
+          "May",
+          "Jun",
+          "Jul",
+          "Aug",
+          "Sep",
+          "Oct",
+          "Nov",
+          "Dec",
+        ];
+
+        months.forEach(function (m, idx) {
+          const sh = idx === 0 ? ss.getSheets()[0] : ss.insertSheet(m);
+          sh.setName(m);
+          sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+          sh.setFrozenRows(1);
+
+          const rows = [];
+          branchList.forEach(function (bName, bIdx) {
+            const r1 = 2 + bIdx * 2;
+            const r2 = r1 + 1;
+            rows.push([
+              bName,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              "=SUM(C" + r1 + ":H" + r1 + ")",
+              0,
+              0,
+              0,
+              0,
+              "=SUM(J" + r1 + ":M" + r1 + ")",
+              "=I" + r1 + "+N" + r1,
+            ]);
+            rows.push([
+              bName,
+              4,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              "=SUM(C" + r2 + ":H" + r2 + ")",
+              0,
+              0,
+              0,
+              0,
+              "=SUM(J" + r2 + ":M" + r2 + ")",
+              "=I" + r2 + "+N" + r2,
+            ]);
+          });
+          if (rows.length > 0) {
+            sh.getRange(2, 1, rows.length, headers.length).setValues(rows);
+          }
+        });
+
+        return jsonResponse({
+          status: "ok",
+          managementName: mgmtName,
+          folderId: targetFolder.getId(),
+          sheetName: sheetName,
+          fileId: ss.getId(),
+          sheetUrl: ss.getUrl(),
+        });
+      }
     }
 
     return jsonResponse({ error: "Unknown action: " + action });

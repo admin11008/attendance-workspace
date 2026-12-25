@@ -242,7 +242,7 @@ export default function PeriodCompare({
             >
               {orderedYears.map((y) => (
                 <option key={y.id} value={y.id}>
-                  {extractShortYear(y.name)} ({y.name})
+                  {extractShortYear(y.name)}
                 </option>
               ))}
             </select>
@@ -282,7 +282,7 @@ export default function PeriodCompare({
             >
               {orderedYears.map((y) => (
                 <option key={y.id} value={y.id}>
-                  {extractShortYear(y.name)} ({y.name})
+                  {extractShortYear(y.name)}
                 </option>
               ))}
             </select>

@@ -2411,3 +2411,14 @@ code {
 .btn-approve:hover:not(:disabled) {
   background: #059669;
 }
+
+/* Keep Desktop Managements Sidebar Fixed/Sticky while main content scrolls */
+@media (min-width: 861px) {
+  .mgmt-sidebar {
+    position: sticky;
+    top: 50px;
+    height: calc(100vh - 50px);
+    overflow-y: auto;
+    align-self: flex-start;
+  }
+}

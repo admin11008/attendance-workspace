@@ -15,6 +15,7 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
+  FolderPlus,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
 
@@ -23,6 +24,7 @@ export default function AdminPanel({
   demoMode,
   managements,
   onSessionExpired,
+  onManagementCreated,
 }) {
   const [requests, setRequests] = useState([]);
   const [reqSelections, setReqSelections] = useState({});
@@ -40,6 +42,12 @@ export default function AdminPanel({
   // Create Join Code form
   const [codeMgmt, setCodeMgmt] = useState(managements[0]?.name || 'ALL');
   const [customCode, setCustomCode] = useState('');
+
+  // Create New Management form (auto-creates Drive folder + Year Sheet with Jan-Dec tabs)
+  const [newMgmtName, setNewMgmtName] = useState('');
+  const [newMgmtYear, setNewMgmtYear] = useState(String(new Date().getFullYear()));
+  const [newMgmtBranches, setNewMgmtBranches] = useState('');
+  const [createSuccess, setCreateSuccess] = useState('');
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -152,6 +160,36 @@ export default function AdminPanel({
       await loadAdminData();
     } catch (err) {
       setError(err.message || 'Failed to delete user.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateManagement(e) {
+    e.preventDefault();
+    if (!newMgmtName.trim()) return;
+    setSaving(true);
+    setError('');
+    setCreateSuccess('');
+    try {
+      const res = await callAppsScript(
+        {
+          action: 'adminCreateManagement',
+          idToken,
+          managementName: newMgmtName.trim(),
+          year: newMgmtYear.trim() || String(new Date().getFullYear()),
+          branches: newMgmtBranches.trim(),
+        },
+        { demoMode }
+      );
+      setCreateSuccess(
+        `Created "${res.managementName}" with Year Sheet "${res.sheetName}" (Jan–Dec tabs ready)!`
+      );
+      setNewMgmtName('');
+      setNewMgmtBranches('');
+      onManagementCreated?.();
+    } catch (err) {
+      setError(err.message || 'Failed to create management.');
     } finally {
       setSaving(false);
     }
@@ -330,6 +368,62 @@ export default function AdminPanel({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Create New Management Directly (Zero Manual Google Sheets Setup!) */}
+          <div className="chart-card">
+            <div className="chart-card-head">
+              <div>
+                <h3 style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                  <FolderPlus size={16} className="accent-icon" />
+                  Create New Management (Auto-Builds Sheet &amp; Jan–Dec Tabs)
+                </h3>
+                <p>
+                  Create a new management right here—no need to manually create folders or Google Sheets
+                </p>
+              </div>
+            </div>
+
+            {createSuccess && (
+              <div className="alert alert-info" role="status">
+                <CheckCircle2 size={16} />
+                <span>{createSuccess}</span>
+              </div>
+            )}
+
+            <form className="admin-form" onSubmit={handleCreateManagement}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  required
+                  style={{ flex: '2 1 180px' }}
+                  placeholder="Management Name (e.g. GTR_Attendance)"
+                  value={newMgmtName}
+                  onChange={(e) => setNewMgmtName(e.target.value)}
+                />
+                <input
+                  type="text"
+                  style={{ flex: '1 1 90px' }}
+                  placeholder="Year (e.g. 2026)"
+                  value={newMgmtYear}
+                  onChange={(e) => setNewMgmtYear(e.target.value)}
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Optional Branches / Locations (comma-separated, e.g. Guntur, Tenali, Vijayawada)"
+                value={newMgmtBranches}
+                onChange={(e) => setNewMgmtBranches(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving || !newMgmtName.trim()}
+              >
+                <FolderPlus size={15} />
+                {saving ? 'Creating...' : 'Create Management & Auto-Setup Sheet'}
+              </button>
+            </form>
           </div>
 
           <div className="admin-grid">

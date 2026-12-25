@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -48,6 +48,13 @@ export default function AnalyticsDashboard({
   const [selectedMetric, setSelectedMetric] = useState('');
   const [columnFilters, setColumnFilters] = useState({});
   const [sortBy, setSortBy] = useState('value_desc');
+
+  // If switching years and the previously selected month doesn't exist in this year, reset to ALL
+  useEffect(() => {
+    if (scopeMonth !== 'ALL' && monthTabs.length > 0 && !monthTabs.includes(scopeMonth)) {
+      setScopeMonth('ALL');
+    }
+  }, [monthTabs, scopeMonth]);
 
   const rawScopedRows = useMemo(() => {
     if (scopeMonth !== 'ALL') return sheetData[scopeMonth] || [];
