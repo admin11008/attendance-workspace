@@ -4,6 +4,8 @@ import { callAppsScript, decodeGoogleJwt, isTokenExpired } from './services/api'
 import { clearUserCache } from './services/cache';
 import LoginScreen from './components/LoginScreen';
 import ConfigModal from './components/ConfigModal';
+import InstallAppPopup from './components/InstallAppPopup';
+import { usePwaInstall } from './hooks/usePwaInstall';
 
 const Workspace = lazy(() => import('./components/Workspace'));
 
@@ -52,6 +54,7 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const [showConfig, setShowConfig] = useState(false);
+  const pwa = usePwaInstall();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -292,6 +295,8 @@ export default function App() {
           pendingEmail={pendingEmail}
           onJoinWithCode={handleJoinWithCode}
           onCheckApproval={handleCheckApprovalStatus}
+          isAppInstalled={pwa.isInstalled}
+          onOpenInstall={pwa.openInstallPopup}
         />
       ) : (
         <Suspense
@@ -312,6 +317,8 @@ export default function App() {
             onSessionExpired={(msg) =>
               handleLogout(msg || 'Session expired. Please sign in again.')
             }
+            isAppInstalled={pwa.isInstalled}
+            onOpenInstall={pwa.openInstallPopup}
           />
         </Suspense>
       )}
@@ -322,6 +329,15 @@ export default function App() {
           onSaved={(updated) => setConfig(updated)}
         />
       )}
+
+      <InstallAppPopup
+        open={pwa.showPopup}
+        canPromptNatively={pwa.canPromptNatively}
+        isIos={pwa.isIos}
+        installStatus={pwa.installStatus}
+        onInstall={pwa.triggerInstall}
+        onClose={pwa.dismissPopup}
+      />
     </>
   );
 }

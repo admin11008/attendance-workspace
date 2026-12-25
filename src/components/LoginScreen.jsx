@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Shield,
   Settings,
   AlertCircle,
   Sparkles,
@@ -9,6 +8,7 @@ import {
   Loader2,
   ExternalLink,
   KeyRound,
+  Download,
 } from 'lucide-react';
 import { isConfigReady } from '../config';
 
@@ -31,6 +31,8 @@ export default function LoginScreen({
   pendingEmail = '',
   onJoinWithCode,
   onCheckApproval,
+  isAppInstalled = false,
+  onOpenInstall,
 }) {
   const googleBtnRef = useRef(null);
   const [gsiReady, setGsiReady] = useState(false);
@@ -107,7 +109,24 @@ export default function LoginScreen({
 
   return (
     <div className="login-page">
+      <div className="login-ambient-bg" aria-hidden="true">
+        <span className="ambient-orb orb-1" />
+        <span className="ambient-orb orb-2" />
+        <span className="ambient-orb orb-3" />
+      </div>
+
       <div className="login-topbar">
+        {!isAppInstalled && onOpenInstall && (
+          <button
+            type="button"
+            className="btn btn-install-chip"
+            onClick={onOpenInstall}
+            title="Install Attendance Workspace App"
+          >
+            <Download size={14} />
+            <span>Install App</span>
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn"
@@ -128,7 +147,7 @@ export default function LoginScreen({
 
       <div className="login-card">
         <div className="login-badge">
-          <Shield size={24} />
+          <img src="/icon.svg" alt="Attendance Workspace" className="login-app-icon" />
         </div>
         <h1>Attendance Workspace</h1>
         <p className="login-subtitle">

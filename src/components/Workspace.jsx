@@ -63,6 +63,8 @@ export default function Workspace({
   onUpdateManagements,
   onLogout,
   onSessionExpired,
+  isAppInstalled = false,
+  onOpenInstall,
 }) {
   const { idToken, user, managements, demoMode, isAdmin } = session;
 
@@ -525,6 +527,18 @@ export default function Workspace({
         </div>
 
         <div className="topbar-right">
+          {!isAppInstalled && onOpenInstall && (
+            <button
+              type="button"
+              className="btn btn-install-chip"
+              onClick={onOpenInstall}
+              title="Install Attendance App on your phone"
+            >
+              <Download size={14} />
+              <span>Install</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="icon-btn"
