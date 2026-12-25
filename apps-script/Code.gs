@@ -23,11 +23,28 @@ function isAdminEmail(email) {
   return ADMIN_EMAILS.indexOf(String(email || "").trim().toLowerCase()) !== -1;
 }
 
+function tokenCacheKey(idToken) {
+  const sig = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken);
+  return (
+    "tok_" +
+    Utilities.base64EncodeWebSafe(sig).slice(0, 32)
+  );
+}
+
 /**
- * 1. Verify Google ID Token via Google tokeninfo endpoint and check audience
+ * 1. Verify Google ID Token via Google tokeninfo endpoint (cached 5 min in CacheService for ultra-fast responses)
  */
 function verifyGoogleToken(idToken) {
   if (!idToken) return null;
+  const cache = CacheService.getScriptCache();
+  const cKey = tokenCacheKey(idToken);
+  const cached = cache.get(cKey);
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch (e) {}
+  }
+
   try {
     const url =
       "https://oauth2.googleapis.com/tokeninfo?id_token=" +
@@ -42,23 +59,34 @@ function verifyGoogleToken(idToken) {
     }
 
     if (!payload.email) return null;
-    return {
+    const identity = {
       email: String(payload.email).trim().toLowerCase(),
       name: String(payload.name || "").trim(),
       picture: String(payload.picture || "").trim(),
     };
+    cache.put(cKey, JSON.stringify(identity), 300);
+    return identity;
   } catch (err) {
     return null;
   }
 }
 
 /**
- * 2. Check Users_Access sheet for Email -> Allowed_Managements
+ * 2. Check Users_Access sheet for Email -> Allowed_Managements (cached 2 min in CacheService)
  */
 function getUserAccess(email) {
   if (isAdminEmail(email)) {
     return { valid: true, isAdmin: true, allowedList: ["ALL"] };
   }
+  const cache = CacheService.getScriptCache();
+  const cKey = "acc_" + email;
+  const cached = cache.get(cKey);
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch (e) {}
+  }
+
   const ss = SpreadsheetApp.openById(ACCESS_SHEET_ID);
   const data = ss.getSheets()[0].getDataRange().getValues();
 
@@ -67,7 +95,7 @@ function getUserAccess(email) {
     const allowed = String(data[i][1] || "").trim();
     if (rowEmail && rowEmail === email) {
       const isAll = allowed.toUpperCase() === "ALL";
-      return {
+      const result = {
         valid: true,
         isAdmin: false,
         allowedList: isAll
@@ -79,9 +107,19 @@ function getUserAccess(email) {
               })
               .filter(Boolean),
       };
+      cache.put(cKey, JSON.stringify(result), 120);
+      return result;
     }
   }
   return { valid: false, isAdmin: false, allowedList: [] };
+}
+
+function invalidateAccessCache(targetEmail) {
+  try {
+    CacheService.getScriptCache().remove(
+      "acc_" + String(targetEmail || "").trim().toLowerCase()
+    );
+  } catch (e) {}
 }
 
 function getOrCreateCodesSheet() {
@@ -418,6 +456,7 @@ function doPost(e) {
         if (!target) return jsonResponse({ error: "Missing targetEmail" });
         upsertUserInSheet(target, allowed);
         updateRequestStatus(target, "APPROVED");
+        invalidateAccessCache(target);
         return jsonResponse({ status: "ok" });
       }
 
@@ -425,6 +464,7 @@ function doPost(e) {
         const target = String(body.targetEmail || "").trim().toLowerCase();
         if (!target) return jsonResponse({ error: "Missing targetEmail" });
         updateRequestStatus(target, "REJECTED");
+        invalidateAccessCache(target);
         return jsonResponse({ status: "ok" });
       }
 
@@ -445,6 +485,7 @@ function doPost(e) {
       if (action === "adminUpsertUser") {
         upsertUserInSheet(body.targetEmail, body.allowedManagements);
         updateRequestStatus(body.targetEmail, "APPROVED");
+        invalidateAccessCache(body.targetEmail);
         return jsonResponse({ status: "ok" });
       }
 
@@ -461,6 +502,7 @@ function doPost(e) {
             sheet.deleteRow(i + 1);
           }
         }
+        invalidateAccessCache(target);
         return jsonResponse({ status: "ok" });
       }
 

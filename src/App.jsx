@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { getRuntimeConfig } from './config';
 import { callAppsScript, decodeGoogleJwt, isTokenExpired } from './services/api';
+import { clearUserCache } from './services/cache';
 import LoginScreen from './components/LoginScreen';
-import Workspace from './components/Workspace';
 import ConfigModal from './components/ConfigModal';
+
+const Workspace = lazy(() => import('./components/Workspace'));
 
 const SESSION_KEY = 'attendance_workspace_session';
 const THEME_KEY = 'attendance_workspace_theme';
@@ -57,6 +59,7 @@ export default function App() {
   }, [theme]);
 
   const handleLogout = useCallback((noticeMessage = '') => {
+    clearUserCache();
     sessionStorage.removeItem(SESSION_KEY);
     setSession(null);
     setPendingToken('');
@@ -291,18 +294,26 @@ export default function App() {
           onCheckApproval={handleCheckApprovalStatus}
         />
       ) : (
-        <Workspace
-          session={session}
-          config={config}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onOpenConfig={() => setShowConfig(true)}
-          onUpdateManagements={handleUpdateManagements}
-          onLogout={() => handleLogout('')}
-          onSessionExpired={(msg) =>
-            handleLogout(msg || 'Session expired. Please sign in again.')
+        <Suspense
+          fallback={
+            <div className="login-page">
+              <div className="login-loading">Loading workspace...</div>
+            </div>
           }
-        />
+        >
+          <Workspace
+            session={session}
+            config={config}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onOpenConfig={() => setShowConfig(true)}
+            onUpdateManagements={handleUpdateManagements}
+            onLogout={() => handleLogout('')}
+            onSessionExpired={(msg) =>
+              handleLogout(msg || 'Session expired. Please sign in again.')
+            }
+          />
+        </Suspense>
       )}
 
       {showConfig && (

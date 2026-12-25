@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { useEffect, useMemo, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   Building2,
   Calendar,
@@ -24,6 +24,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
+import { readCache, writeCache } from '../services/cache';
 import {
   sortMonthTabs,
   extractColumns,
@@ -36,10 +37,10 @@ import {
   formatCellValue,
 } from '../utils/matching';
 import { analyzeSchema } from '../utils/analytics';
-import AnalyticsDashboard from './AnalyticsDashboard';
-import MultiYearExplorer from './MultiYearExplorer';
-import PeriodCompare from './PeriodCompare';
-import AdminPanel from './AdminPanel';
+const AnalyticsDashboard = lazy(() => import('./AnalyticsDashboard'));
+const MultiYearExplorer = lazy(() => import('./MultiYearExplorer'));
+const PeriodCompare = lazy(() => import('./PeriodCompare'));
+const AdminPanel = lazy(() => import('./AdminPanel'));
 
 export default function Workspace({
   session,
@@ -103,18 +104,36 @@ export default function Workspace({
     [selectedYear, allYearsCache]
   );
 
-  // Fetch Years when Management changes
+  // Fetch Years when Management changes (0ms instant render from cache + silent background refresh!)
   const loadYears = useCallback(
     async (mgmt) => {
       if (!mgmt) return;
-      setLoadingYears(true);
       setError('');
-      setYears([]);
-      setSelectedYear(null);
-      setAllYearsCache({});
-      setSelectedMonth('');
-      setMultiYearEntity('');
       setColumnFilters({});
+
+      const cachedYears = readCache(user.email, 'years', mgmt.id);
+      if (cachedYears && cachedYears.length > 0) {
+        setYears(cachedYears);
+        setSelectedYear((prev) =>
+          prev && cachedYears.some((y) => y.id === prev.id) ? prev : cachedYears[0]
+        );
+        // Hydrate cached sheet data for all known years instantly (0ms!)
+        const hydrated = {};
+        for (const y of cachedYears) {
+          const cachedSheet = readCache(user.email, 'sheet', y.id);
+          if (cachedSheet) hydrated[y.id] = cachedSheet;
+        }
+        if (Object.keys(hydrated).length > 0) {
+          setAllYearsCache((prev) => ({ ...hydrated, ...prev }));
+        }
+        setLoadingYears(false);
+      } else {
+        setLoadingYears(true);
+        setYears([]);
+        setSelectedYear(null);
+        setAllYearsCache({});
+        setSelectedMonth('');
+      }
 
       try {
         const res = await callAppsScript(
@@ -122,33 +141,53 @@ export default function Workspace({
           { demoMode }
         );
         const list = res.years || [];
+        writeCache(user.email, 'years', mgmt.id, list);
         setYears(list);
-        if (list.length > 0) {
-          setSelectedYear(list[0]);
-        }
+        setSelectedYear((prev) =>
+          prev && list.some((y) => y.id === prev.id) ? prev : list[0] || null
+        );
       } catch (err) {
         if (err.code === 'TOKEN_EXPIRED') {
           onSessionExpired(err.message);
           return;
         }
-        setError(err.message || 'Failed to load years for this management.');
+        if (!cachedYears) {
+          setError(err.message || 'Failed to load years for this management.');
+        }
       } finally {
         setLoadingYears(false);
       }
     },
-    [idToken, demoMode, onSessionExpired]
+    [idToken, demoMode, user.email, onSessionExpired]
   );
 
-  // Fetch Sheet Data for a single Year (uses cache unless force=true)
+  // Fetch Sheet Data for a single Year (0ms from cache + background refresh!)
   const loadSheetData = useCallback(
     async (yearObj, force = false) => {
       if (!yearObj) return;
-      if (!force && allYearsCache[yearObj.id]) {
-        const tabs = sortMonthTabs(Object.keys(allYearsCache[yearObj.id]));
-        if (tabs.length > 0 && !allYearsCache[yearObj.id][selectedMonth]) {
+      const cached = allYearsCache[yearObj.id] || readCache(user.email, 'sheet', yearObj.id);
+      if (cached) {
+        if (!allYearsCache[yearObj.id]) {
+          setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: cached }));
+        }
+        const tabs = sortMonthTabs(Object.keys(cached));
+        if (tabs.length > 0 && !cached[selectedMonth]) {
           setSelectedMonth(tabs[0]);
         }
-        return;
+        if (!force) {
+          // Silent background revalidation without showing skeleton
+          callAppsScript(
+            { action: 'getSheetData', fileId: yearObj.id, idToken },
+            { demoMode }
+          )
+            .then((res) => {
+              const fresh = normalizeSheetData(res.data || {});
+              writeCache(user.email, 'sheet', yearObj.id, fresh);
+              setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: fresh }));
+            })
+            .catch(() => {});
+          return;
+        }
       }
 
       setLoadingSheet(true);
@@ -160,6 +199,7 @@ export default function Workspace({
           { demoMode }
         );
         const data = normalizeSheetData(res.data || {});
+        writeCache(user.email, 'sheet', yearObj.id, data);
         setAllYearsCache((prev) => ({ ...prev, [yearObj.id]: data }));
         const tabs = sortMonthTabs(Object.keys(data));
         if (tabs.length > 0) {
@@ -175,32 +215,55 @@ export default function Workspace({
         setLoadingSheet(false);
       }
     },
-    [idToken, demoMode, allYearsCache, selectedMonth, onSessionExpired]
+    [idToken, demoMode, user.email, allYearsCache, selectedMonth, onSessionExpired]
   );
 
-  // Fetch ALL years for the current management (for Every-Year Entity Analytics)
+  // Fetch ALL years progressively (hydrates cached years in 0ms, fetches missing in small fast batches!)
   const ensureAllYearsLoaded = useCallback(async () => {
     if (!years.length) return;
-    const missing = years.filter((y) => !allYearsCache[y.id]);
+
+    // First hydrate any years already in localStorage cache (0ms!)
+    const fromStorage = {};
+    for (const y of years) {
+      if (!allYearsCache[y.id]) {
+        const c = readCache(user.email, 'sheet', y.id);
+        if (c) fromStorage[y.id] = c;
+      }
+    }
+    if (Object.keys(fromStorage).length > 0) {
+      setAllYearsCache((prev) => ({ ...fromStorage, ...prev }));
+    }
+
+    const missing = years.filter((y) => !allYearsCache[y.id] && !fromStorage[y.id]);
     if (!missing.length) return;
 
-    setLoadingAllYears(true);
+    // Only show full loader if we have fewer than 2 years loaded so far
+    const alreadyLoadedCount = years.length - missing.length;
+    if (alreadyLoadedCount < 2) setLoadingAllYears(true);
     setError('');
+
     try {
-      const results = await Promise.all(
-        missing.map(async (y) => {
-          const res = await callAppsScript(
-            { action: 'getSheetData', fileId: y.id, idToken },
-            { demoMode }
-          );
-          return [y.id, normalizeSheetData(res.data || {})];
-        })
-      );
-      setAllYearsCache((prev) => {
-        const next = { ...prev };
-        for (const [id, data] of results) next[id] = data;
-        return next;
-      });
+      // Fetch in fast parallel batches of 3 so the UI renders immediately as batches arrive
+      for (let i = 0; i < missing.length; i += 3) {
+        const batch = missing.slice(i, i + 3);
+        const results = await Promise.all(
+          batch.map(async (y) => {
+            const res = await callAppsScript(
+              { action: 'getSheetData', fileId: y.id, idToken },
+              { demoMode }
+            );
+            const normalized = normalizeSheetData(res.data || {});
+            writeCache(user.email, 'sheet', y.id, normalized);
+            return [y.id, normalized];
+          })
+        );
+        setAllYearsCache((prev) => {
+          const next = { ...prev };
+          for (const [id, data] of results) next[id] = data;
+          return next;
+        });
+        setLoadingAllYears(false);
+      }
     } catch (err) {
       if (err.code === 'TOKEN_EXPIRED') {
         onSessionExpired(err.message);
@@ -210,7 +273,7 @@ export default function Workspace({
     } finally {
       setLoadingAllYears(false);
     }
-  }, [years, allYearsCache, idToken, demoMode, onSessionExpired]);
+  }, [years, allYearsCache, idToken, demoMode, user.email, onSessionExpired]);
 
   useEffect(() => {
     if (selectedMgmt) {
@@ -239,7 +302,7 @@ export default function Workspace({
     async ({ force = false } = {}) => {
       if (syncingRef.current) return;
       const now = Date.now();
-      if (!force && now - lastSyncMsRef.current < 5000) return;
+      if (!force && now - lastSyncMsRef.current < 25000) return;
 
       syncingRef.current = true;
       setIsSyncing(true);
@@ -279,28 +342,14 @@ export default function Workspace({
             setSelectedYear(activeYear);
           }
 
-          // 3. Refresh Sheet Data for active year (or all years if in Multi-Year view)
-          if (activeView === 'multiyear' && latestYears.length > 0) {
-            const results = await Promise.all(
-              latestYears.map(async (y) => {
-                const res = await callAppsScript(
-                  { action: 'getSheetData', fileId: y.id, idToken },
-                  { demoMode }
-                );
-                return [y.id, normalizeSheetData(res.data || {})];
-              })
-            );
-            setAllYearsCache((prev) => {
-              const next = { ...prev };
-              for (const [id, data] of results) next[id] = data;
-              return next;
-            });
-          } else if (activeYear) {
+          // 3. Refresh active year sheet cleanly (no heavy 10-sheet spam on background tick)
+          if (activeYear) {
             const sheetRes = await callAppsScript(
               { action: 'getSheetData', fileId: activeYear.id, idToken },
               { demoMode }
             );
             const normalized = normalizeSheetData(sheetRes.data || {});
+            writeCache(user.email, 'sheet', activeYear.id, normalized);
             setAllYearsCache((prev) => ({ ...prev, [activeYear.id]: normalized }));
           }
         }
@@ -344,7 +393,7 @@ export default function Workspace({
       if (document.visibilityState === 'visible') {
         syncLive({ force: false });
       }
-    }, 30000);
+    }, 180000);
 
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
@@ -684,60 +733,72 @@ export default function Workspace({
             </div>
           )}
 
-          {/* VIEW 1: Overview Dashboards */}
-          {activeView === 'dashboard' && (
-            loadingYears || loadingSheet ? (
+          <Suspense
+            fallback={
               <div className="table-card">
                 <div className="skeleton-wrap">
-                  {Array.from({ length: 6 }).map((_, i) => (
+                  {Array.from({ length: 4 }).map((_, i) => (
                     <div key={i} className="skeleton-row" />
                   ))}
                 </div>
               </div>
-            ) : (
-              <AnalyticsDashboard
-                sheetData={sheetData}
-                keyColumn={keyColumn}
-                yearName={selectedYear?.name || ''}
+            }
+          >
+            {/* VIEW 1: Overview Dashboards */}
+            {activeView === 'dashboard' && (
+              loadingYears || loadingSheet ? (
+                <div className="table-card">
+                  <div className="skeleton-wrap">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <div key={i} className="skeleton-row" />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <AnalyticsDashboard
+                  sheetData={sheetData}
+                  keyColumn={keyColumn}
+                  yearName={selectedYear?.name || ''}
+                  managementName={selectedMgmt?.name || ''}
+                  onSelectEntityMultiYear={handleOpenMultiYearForEntity}
+                />
+              )
+            )}
+
+            {/* VIEW 2: Year & Month Comparison (e.g. 2026 Dec vs 2025 Dec) */}
+            {activeView === 'compare' && (
+              <PeriodCompare
                 managementName={selectedMgmt?.name || ''}
-                onSelectEntityMultiYear={handleOpenMultiYearForEntity}
+                years={years}
+                allYearsData={allYearsCache}
+                loadingAllYears={loadingAllYears || loadingYears}
+                keyColumn={keyColumn}
               />
-            )
-          )}
+            )}
 
-          {/* VIEW 2: Year & Month Comparison (e.g. 2026 Dec vs 2025 Dec) */}
-          {activeView === 'compare' && (
-            <PeriodCompare
-              managementName={selectedMgmt?.name || ''}
-              years={years}
-              allYearsData={allYearsCache}
-              loadingAllYears={loadingAllYears || loadingYears}
-              keyColumn={keyColumn}
-            />
-          )}
+            {/* VIEW 3: Every-Year Entity Explorer (e.g. Nellore across all years) */}
+            {activeView === 'multiyear' && (
+              <MultiYearExplorer
+                managementName={selectedMgmt?.name || ''}
+                years={years}
+                allYearsData={allYearsCache}
+                loadingAllYears={loadingAllYears || loadingYears}
+                selectedEntity={multiYearEntity}
+                onSelectEntity={setMultiYearEntity}
+                keyColumn={keyColumn}
+              />
+            )}
 
-          {/* VIEW 3: Every-Year Entity Explorer (e.g. Nellore across all years) */}
-          {activeView === 'multiyear' && (
-            <MultiYearExplorer
-              managementName={selectedMgmt?.name || ''}
-              years={years}
-              allYearsData={allYearsCache}
-              loadingAllYears={loadingAllYears || loadingYears}
-              selectedEntity={multiYearEntity}
-              onSelectEntity={setMultiYearEntity}
-              keyColumn={keyColumn}
-            />
-          )}
-
-          {/* VIEW 5: Admin Panel (admin11008@gmail.com only) */}
-          {activeView === 'admin' && isAdmin && (
-            <AdminPanel
-              idToken={idToken}
-              demoMode={demoMode}
-              managements={managements}
-              onSessionExpired={onSessionExpired}
-            />
-          )}
+            {/* VIEW 5: Admin Panel (admin11008@gmail.com only) */}
+            {activeView === 'admin' && isAdmin && (
+              <AdminPanel
+                idToken={idToken}
+                demoMode={demoMode}
+                managements={managements}
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+          </Suspense>
 
           {/* VIEW 3: Monthly Data Table */}
           {activeView === 'table' && (
