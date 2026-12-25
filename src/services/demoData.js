@@ -149,7 +149,29 @@ export async function demoApiCall(payload) {
     };
   }
 
-  if (action === 'adminUpsertUser' || action === 'adminDeleteUser' || action === 'adminCreateCode' || action === 'adminDeleteCode') {
+  if (action === 'adminListRequests') {
+    return {
+      requests: [
+        {
+          email: 'new.member@gmail.com',
+          name: 'Ravi Kumar',
+          requestedManagement: 'Management_A (North Zone)',
+          joinCode: 'NLR-2026',
+          status: 'PENDING',
+          requestedAt: new Date().toISOString(),
+        },
+      ],
+    };
+  }
+
+  if (
+    action === 'adminUpsertUser' ||
+    action === 'adminDeleteUser' ||
+    action === 'adminCreateCode' ||
+    action === 'adminDeleteCode' ||
+    action === 'adminApproveRequest' ||
+    action === 'adminRejectRequest'
+  ) {
     return { status: 'ok' };
   }
 

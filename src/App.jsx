@@ -124,6 +124,13 @@ export default function App() {
           idToken: tokenToUse,
           code: String(code || '').trim().toUpperCase(),
         });
+        if (res.status === 'pending' || res.code === 'APPROVAL_PENDING') {
+          setAuthNotice(
+            res.message ||
+              'Your request has been sent to the Admin. Access will open once approved.'
+          );
+          return;
+        }
         completeSession(tokenToUse, res, false);
       } catch (err) {
         setAuthError(err.message || 'Invalid join code.');
@@ -134,6 +141,42 @@ export default function App() {
     [pendingToken, completeSession]
   );
 
+  const handleCheckApprovalStatus = useCallback(async () => {
+    if (!pendingToken) return;
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const res = await callAppsScript({ action: 'login', idToken: pendingToken });
+      if (res.status === 'pending' || res.code === 'APPROVAL_PENDING') {
+        setAuthNotice(
+          res.message ||
+            'Still waiting for Admin approval. We will let you in as soon as Admin approves.'
+        );
+        return;
+      }
+      completeSession(pendingToken, res, false);
+    } catch (err) {
+      setAuthError(err.message || 'Unable to check approval status.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [pendingToken, completeSession]);
+
+  // Auto-poll every 15s while user is on the Waiting for Approval screen
+  useEffect(() => {
+    if (!pendingToken || session) return;
+    const timer = setInterval(() => {
+      callAppsScript({ action: 'login', idToken: pendingToken })
+        .then((res) => {
+          if (res.status === 'ok') {
+            completeSession(pendingToken, res, false);
+          }
+        })
+        .catch(() => {});
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [pendingToken, session, completeSession]);
+
   const handleGoogleCredential = useCallback(
     async (idToken) => {
       setAuthLoading(true);
@@ -141,7 +184,7 @@ export default function App() {
       setAuthNotice('');
 
       try {
-        // If user opened an invite link (?join=CODE), join automatically on sign-in!
+        // If user opened an invite link (?join=CODE), submit join request with code
         if (initialJoinCode) {
           try {
             const joinRes = await callAppsScript({
@@ -149,23 +192,45 @@ export default function App() {
               idToken,
               code: initialJoinCode,
             });
+            if (joinRes.status === 'pending' || joinRes.code === 'APPROVAL_PENDING') {
+              const claims = decodeGoogleJwt(idToken) || {};
+              setPendingToken(idToken);
+              setPendingEmail(joinRes.email || claims.email || '');
+              setAuthNotice(
+                joinRes.message ||
+                  'Access request sent to Admin. Once approved, your dashboard will open automatically.'
+              );
+              return;
+            }
             completeSession(idToken, joinRes, false);
             return;
           } catch {
-            // Fall through to regular login if user already has access
+            // Fall through to regular login
           }
         }
 
         const res = await callAppsScript({ action: 'login', idToken });
+        if (res.status === 'pending' || res.code === 'APPROVAL_PENDING') {
+          const claims = decodeGoogleJwt(idToken) || {};
+          setPendingToken(idToken);
+          setPendingEmail(res.email || claims.email || '');
+          setAuthNotice(
+            res.message ||
+              'Your sign-in request has been sent to the Admin for approval. Once approved, your workspace will open automatically.'
+          );
+          return;
+        }
         completeSession(idToken, res, false);
       } catch (err) {
-        if (err.code === 'ACCESS_DENIED' || String(err.message).toLowerCase().includes('access denied')) {
+        if (
+          err.code === 'ACCESS_DENIED' ||
+          String(err.message).toLowerCase().includes('access denied')
+        ) {
           const claims = decodeGoogleJwt(idToken) || {};
           setPendingToken(idToken);
           setPendingEmail(claims.email || '');
-          setAuthError('');
           setAuthNotice(
-            `Signed in as ${claims.email || 'your Google account'}, which is not yet assigned to a management. Enter a Management Join Code below to get instant access.`
+            `Signed in as ${claims.email || 'your Google account'}. Your request is pending Admin approval.`
           );
         } else {
           setAuthError(err.message || 'Sign-in failed. Please verify your access.');
@@ -223,6 +288,7 @@ export default function App() {
           initialJoinCode={initialJoinCode}
           pendingEmail={pendingEmail}
           onJoinWithCode={handleJoinWithCode}
+          onCheckApproval={handleCheckApprovalStatus}
         />
       ) : (
         <Workspace

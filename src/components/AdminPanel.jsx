@@ -12,6 +12,9 @@ import {
   AlertCircle,
   Loader2,
   Users,
+  Clock,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { callAppsScript } from '../services/api';
 
@@ -21,6 +24,8 @@ export default function AdminPanel({
   managements,
   onSessionExpired,
 }) {
+  const [requests, setRequests] = useState([]);
+  const [reqSelections, setReqSelections] = useState({});
   const [users, setUsers] = useState([]);
   const [codes, setCodes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -40,10 +45,22 @@ export default function AdminPanel({
     setLoading(true);
     setError('');
     try {
-      const [uRes, cRes] = await Promise.all([
+      const [rRes, uRes, cRes] = await Promise.all([
+        callAppsScript({ action: 'adminListRequests', idToken }, { demoMode }),
         callAppsScript({ action: 'adminListUsers', idToken }, { demoMode }),
         callAppsScript({ action: 'adminListCodes', idToken }, { demoMode }),
       ]);
+      const reqList = rRes.requests || [];
+      setRequests(reqList);
+      setReqSelections((prev) => {
+        const next = { ...prev };
+        for (const r of reqList) {
+          if (!next[r.email]) {
+            next[r.email] = r.requestedManagement || 'ALL';
+          }
+        }
+        return next;
+      });
       setUsers(uRes.users || []);
       setCodes(cRes.codes || []);
     } catch (err) {
@@ -60,6 +77,44 @@ export default function AdminPanel({
   useEffect(() => {
     loadAdminData();
   }, [loadAdminData]);
+
+  async function handleApproveRequest(req) {
+    setSaving(true);
+    setError('');
+    try {
+      await callAppsScript(
+        {
+          action: 'adminApproveRequest',
+          idToken,
+          targetEmail: req.email,
+          allowedManagements: reqSelections[req.email] || req.requestedManagement || 'ALL',
+        },
+        { demoMode }
+      );
+      await loadAdminData();
+    } catch (err) {
+      setError(err.message || 'Failed to approve user.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRejectRequest(req) {
+    if (!window.confirm(`Decline access request from ${req.email}?`)) return;
+    setSaving(true);
+    setError('');
+    try {
+      await callAppsScript(
+        { action: 'adminRejectRequest', idToken, targetEmail: req.email },
+        { demoMode }
+      );
+      await loadAdminData();
+    } catch (err) {
+      setError(err.message || 'Failed to reject request.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function handleSaveUser(e) {
     e.preventDefault();
@@ -158,7 +213,7 @@ export default function AdminPanel({
 
   function shareOnWhatsApp(code, mgmt) {
     const url = getInviteUrl(code);
-    const msg = `Join *${mgmt}* on Attendance Workspace:\n\n🔗 Invite Link: ${url}\n🔑 Join Code: ${code}\n\nOpen the link in Chrome/Safari and Sign in with Google.`;
+    const msg = `Join *${mgmt}* on Attendance Workspace:\n\n🔗 Invite Link: ${url}\n🔑 Join Code: ${code}\n\nOpen in Chrome/Safari and Sign in with Google. Admin will approve your access.`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   }
 
@@ -168,11 +223,11 @@ export default function AdminPanel({
         <div>
           <span className="drawer-eyebrow">Admin Control Center</span>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ShieldCheck size={22} className="accent-icon" />
-            Admin Panel &amp; User Management
+            <ShieldCheck size={20} className="accent-icon" />
+            Admin Panel
           </h2>
           <p className="workspace-sub">
-            Manage authorized users, generate Management Invite Links &amp; Join Codes
+            Approve sign-in requests, manage users, and share invite links/codes
           </p>
         </div>
         <button
@@ -199,184 +254,261 @@ export default function AdminPanel({
           <h3>Loading Admin Panel...</h3>
         </div>
       ) : (
-        <div className="admin-grid">
-          {/* Section 1: Management Invite Links & Join Codes */}
+        <>
+          {/* Pending Approval Requests Card */}
           <div className="chart-card">
             <div className="chart-card-head">
               <div>
                 <h3 style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                  <Link2 size={16} className="accent-icon" />
-                  Management Invite Links &amp; Codes
+                  <Clock size={16} style={{ color: '#f59e0b' }} />
+                  Pending Approval Requests ({requests.length})
                 </h3>
                 <p>
-                  Share a link or code so new users can join a management automatically after Google Sign-In
+                  New users who signed in with Google appear here—approve to grant access
                 </p>
               </div>
             </div>
 
-            <form className="admin-form" onSubmit={handleCreateCode}>
-              <select
-                aria-label="Select Management for Code"
-                value={codeMgmt}
-                onChange={(e) => setCodeMgmt(e.target.value)}
-              >
-                <option value="ALL">ALL Managements</option>
-                {managements.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder="Custom code (optional, e.g. NLR-2026)"
-                value={customCode}
-                onChange={(e) => setCustomCode(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={saving}
-              >
-                <KeyRound size={15} />
-                Generate Code &amp; Link
-              </button>
-            </form>
-
-            <div className="codes-list">
-              {codes.length === 0 ? (
-                <div className="chart-empty">
-                  No invite codes yet. Generate one above to share with new users!
-                </div>
-              ) : (
-                codes.map((item) => {
-                  const inviteUrl = getInviteUrl(item.code);
-                  return (
-                    <div key={item.code} className="code-item-card">
-                      <div className="code-item-top">
-                        <div>
-                          <span className="code-pill">{item.code}</span>
-                          <span className="code-mgmt-name">{item.management}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          onClick={() => handleDeleteCode(item.code)}
-                          title="Delete code"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                      <div className="code-link-preview">{inviteUrl}</div>
-                      <div className="code-item-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => copyText(inviteUrl, `link-${item.code}`)}
-                        >
-                          {copiedId === `link-${item.code}` ? <Check size={14} /> : <Copy size={14} />}
-                          {copiedId === `link-${item.code}` ? 'Link Copied!' : 'Copy Link'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={() => copyText(item.code, `code-${item.code}`)}
-                        >
-                          {copiedId === `code-${item.code}` ? <Check size={14} /> : <KeyRound size={14} />}
-                          {copiedId === `code-${item.code}` ? 'Code Copied!' : 'Copy Code'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() => shareOnWhatsApp(item.code, item.management)}
-                        >
-                          <Share2 size={14} />
-                          WhatsApp
-                        </button>
-                      </div>
+            {requests.length === 0 ? (
+              <div className="chart-empty" style={{ padding: '18px 12px' }}>
+                No pending approval requests right now.
+              </div>
+            ) : (
+              <div className="users-list">
+                {requests.map((req) => (
+                  <div key={req.email} className="approval-card">
+                    <div className="user-row-info">
+                      <strong>
+                        {req.name ? `${req.name} (${req.email})` : req.email}
+                      </strong>
+                      <span className="workspace-sub">
+                        {req.joinCode ? `Code: ${req.joinCode} • ` : ''}
+                        Requested: {req.requestedManagement || 'ALL'}
+                      </span>
                     </div>
-                  );
-                })
-              )}
-            </div>
+
+                    <div className="approval-actions">
+                      <select
+                        aria-label={`Assign management for ${req.email}`}
+                        value={reqSelections[req.email] || 'ALL'}
+                        onChange={(e) =>
+                          setReqSelections((prev) => ({
+                            ...prev,
+                            [req.email]: e.target.value,
+                          }))
+                        }
+                      >
+                        <option value="ALL">ALL Managements</option>
+                        {managements.map((m) => (
+                          <option key={m.id} value={m.name}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        className="btn btn-approve"
+                        onClick={() => handleApproveRequest(req)}
+                        disabled={saving}
+                      >
+                        <CheckCircle2 size={14} />
+                        Approve
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-logout"
+                        onClick={() => handleRejectRequest(req)}
+                        disabled={saving}
+                      >
+                        <XCircle size={14} />
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Section 2: Users Management (Users_Access sheet) */}
-          <div className="chart-card">
-            <div className="chart-card-head">
-              <div>
-                <h3 style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                  <Users size={16} className="accent-icon" />
-                  Authorized Users ({users.length})
-                </h3>
-                <p>Add, update, or revoke user access directly in Users_Access</p>
+          <div className="admin-grid">
+            {/* Section 1: Management Invite Links & Join Codes */}
+            <div className="chart-card">
+              <div className="chart-card-head">
+                <div>
+                  <h3 style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <Link2 size={16} className="accent-icon" />
+                    Management Invite Links &amp; Codes
+                  </h3>
+                  <p>Share a link or code—users sign in with Google &amp; request approval</p>
+                </div>
+              </div>
+
+              <form className="admin-form" onSubmit={handleCreateCode}>
+                <select
+                  aria-label="Select Management for Code"
+                  value={codeMgmt}
+                  onChange={(e) => setCodeMgmt(e.target.value)}
+                >
+                  <option value="ALL">ALL Managements</option>
+                  {managements.map((m) => (
+                    <option key={m.id} value={m.name}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Custom code (optional, e.g. NLR-2026)"
+                  value={customCode}
+                  onChange={(e) => setCustomCode(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={saving}
+                >
+                  <KeyRound size={15} />
+                  Generate Code &amp; Link
+                </button>
+              </form>
+
+              <div className="codes-list">
+                {codes.length === 0 ? (
+                  <div className="chart-empty" style={{ padding: '16px' }}>
+                    No invite codes yet. Generate one above to share!
+                  </div>
+                ) : (
+                  codes.map((item) => {
+                    const inviteUrl = getInviteUrl(item.code);
+                    return (
+                      <div key={item.code} className="code-item-card">
+                        <div className="code-item-top">
+                          <div>
+                            <span className="code-pill">{item.code}</span>
+                            <span className="code-mgmt-name">{item.management}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => handleDeleteCode(item.code)}
+                            title="Delete code"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                        <div className="code-link-preview">{inviteUrl}</div>
+                        <div className="code-item-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => copyText(inviteUrl, `link-${item.code}`)}
+                          >
+                            {copiedId === `link-${item.code}` ? <Check size={14} /> : <Copy size={14} />}
+                            {copiedId === `link-${item.code}` ? 'Copied!' : 'Copy Link'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => copyText(item.code, `code-${item.code}`)}
+                          >
+                            {copiedId === `code-${item.code}` ? <Check size={14} /> : <KeyRound size={14} />}
+                            {copiedId === `code-${item.code}` ? 'Copied!' : 'Copy Code'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => shareOnWhatsApp(item.code, item.management)}
+                          >
+                            <Share2 size={14} />
+                            WhatsApp
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
-            <form className="admin-form" onSubmit={handleSaveUser}>
-              <input
-                type="email"
-                required
-                placeholder="user@gmail.com"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-              />
-              <select
-                aria-label="Allowed Managements"
-                value={newAllowed}
-                onChange={(e) => setNewAllowed(e.target.value)}
-              >
-                <option value="ALL">ALL Managements</option>
-                {managements.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={saving}
-              >
-                <UserPlus size={15} />
-                Add / Update User
-              </button>
-            </form>
+            {/* Section 2: Authorized Users */}
+            <div className="chart-card">
+              <div className="chart-card-head">
+                <div>
+                  <h3 style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <Users size={16} className="accent-icon" />
+                    Approved Users ({users.length})
+                  </h3>
+                  <p>Add, edit, or revoke user access directly in Users_Access</p>
+                </div>
+              </div>
 
-            <div className="users-list">
-              {users.map((u) => (
-                <div key={u.email} className="user-row-card">
-                  <div className="user-row-info">
-                    <strong>{u.email}</strong>
-                    <span className="badge badge-success">{u.allowedManagements}</span>
-                  </div>
-                  <div className="user-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => {
-                        setNewEmail(u.email);
-                        setNewAllowed(u.allowedManagements);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    {u.email.toLowerCase() !== 'admin11008@gmail.com' && (
+              <form className="admin-form" onSubmit={handleSaveUser}>
+                <input
+                  type="email"
+                  required
+                  placeholder="user@gmail.com"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                />
+                <select
+                  aria-label="Allowed Managements"
+                  value={newAllowed}
+                  onChange={(e) => setNewAllowed(e.target.value)}
+                >
+                  <option value="ALL">ALL Managements</option>
+                  {managements.map((m) => (
+                    <option key={m.id} value={m.name}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={saving}
+                >
+                  <UserPlus size={15} />
+                  Add / Update User
+                </button>
+              </form>
+
+              <div className="users-list">
+                {users.map((u) => (
+                  <div key={u.email} className="user-row-card">
+                    <div className="user-row-info">
+                      <strong>{u.email}</strong>
+                      <span className="badge badge-success">{u.allowedManagements}</span>
+                    </div>
+                    <div className="user-row-actions">
                       <button
                         type="button"
-                        className="icon-btn"
-                        onClick={() => handleDeleteUser(u.email)}
-                        title="Remove user"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          setNewEmail(u.email);
+                          setNewAllowed(u.allowedManagements);
+                        }}
                       >
-                        <Trash2 size={15} />
+                        Edit
                       </button>
-                    )}
+                      {u.email.toLowerCase() !== 'admin11008@gmail.com' && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => handleDeleteUser(u.email)}
+                          title="Remove user"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );

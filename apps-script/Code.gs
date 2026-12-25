@@ -1,10 +1,10 @@
 /**
- * Attendance Workspace — Google Apps Script Backend (v2)
+ * Attendance Workspace — Google Apps Script Backend (v3)
  * Features:
  *  - Google Identity Services ID Token verification
+ *  - Admin Approval Request workflow (Pending_Requests tab in Users_Access sheet)
  *  - Users_Access sheet RBAC + Admin Panel (admin11008@gmail.com)
- *  - Management Invite Codes & Links (stored in "Management_Codes" tab of Users_Access sheet)
- *  - Auto-join via code/link for new users
+ *  - Management Invite Codes & Links (Management_Codes tab)
  *  - Merged Column A (Branch Church) forward-fill
  */
 
@@ -41,7 +41,12 @@ function verifyGoogleToken(idToken) {
       return null;
     }
 
-    return payload.email ? String(payload.email).trim().toLowerCase() : null;
+    if (!payload.email) return null;
+    return {
+      email: String(payload.email).trim().toLowerCase(),
+      name: String(payload.name || "").trim(),
+      picture: String(payload.picture || "").trim(),
+    };
   } catch (err) {
     return null;
   }
@@ -87,6 +92,67 @@ function getOrCreateCodesSheet() {
     sheet.appendRow(["Code", "Management", "Active", "CreatedAt"]);
   }
   return sheet;
+}
+
+function getOrCreateRequestsSheet() {
+  const ss = SpreadsheetApp.openById(ACCESS_SHEET_ID);
+  let sheet = ss.getSheetByName("Pending_Requests");
+  if (!sheet) {
+    sheet = ss.insertSheet("Pending_Requests");
+    sheet.appendRow([
+      "Email",
+      "Name",
+      "RequestedManagement",
+      "JoinCode",
+      "Status",
+      "RequestedAt",
+    ]);
+  }
+  return sheet;
+}
+
+function recordPendingRequest(email, name, requestedMgmt, joinCode) {
+  const sheet = getOrCreateRequestsSheet();
+  const data = sheet.getDataRange().getValues();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+
+  for (let i = 1; i < data.length; i++) {
+    const rowEmail = String(data[i][0] || "").trim().toLowerCase();
+    if (rowEmail === cleanEmail) {
+      const currentStatus = String(data[i][4] || "").trim().toUpperCase();
+      if (currentStatus === "REJECTED" && !joinCode) {
+        return { status: "REJECTED" };
+      }
+      if (name) sheet.getRange(i + 1, 2).setValue(name);
+      if (requestedMgmt) sheet.getRange(i + 1, 3).setValue(requestedMgmt);
+      if (joinCode) sheet.getRange(i + 1, 4).setValue(joinCode);
+      sheet.getRange(i + 1, 5).setValue("PENDING");
+      sheet.getRange(i + 1, 6).setValue(nowIso);
+      return { status: "PENDING" };
+    }
+  }
+
+  sheet.appendRow([
+    cleanEmail,
+    name || "",
+    requestedMgmt || "ALL",
+    joinCode || "",
+    "PENDING",
+    nowIso,
+  ]);
+  return { status: "PENDING" };
+}
+
+function updateRequestStatus(targetEmail, newStatus) {
+  const sheet = getOrCreateRequestsSheet();
+  const data = sheet.getDataRange().getValues();
+  const cleanEmail = String(targetEmail || "").trim().toLowerCase();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0] || "").trim().toLowerCase() === cleanEmail) {
+      sheet.getRange(i + 1, 5).setValue(newStatus);
+    }
+  }
 }
 
 function listAllowedManagements(auth) {
@@ -148,35 +214,20 @@ function upsertUserInSheet(targetEmail, allowedStr) {
   sheet.appendRow([cleanEmail, cleanAllowed]);
 }
 
-function addManagementToUser(targetEmail, mgmtName) {
-  const cleanEmail = String(targetEmail || "").trim().toLowerCase();
-  const cleanMgmt = String(mgmtName || "").trim();
-  const ss = SpreadsheetApp.openById(ACCESS_SHEET_ID);
-  const sheet = ss.getSheets()[0];
-  const data = sheet.getDataRange().getValues();
-
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0] || "").trim().toLowerCase() === cleanEmail) {
-      const existing = String(data[i][1] || "").trim();
-      if (existing.toUpperCase() === "ALL" || cleanMgmt.toUpperCase() === "ALL") {
-        sheet.getRange(i + 1, 2).setValue("ALL");
-        return;
-      }
-      const list = existing
-        .split(",")
-        .map(function (s) {
-          return s.trim();
-        })
-        .filter(Boolean);
-      const exists = list.some(function (s) {
-        return s.toLowerCase() === cleanMgmt.toLowerCase();
-      });
-      if (!exists) list.push(cleanMgmt);
-      sheet.getRange(i + 1, 2).setValue(list.join(", "));
-      return;
+function lookupJoinCode(code) {
+  const joinCode = String(code || "").trim().toUpperCase();
+  if (!joinCode) return null;
+  const codesSheet = getOrCreateCodesSheet();
+  const rows = codesSheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    const rowCode = String(rows[i][0] || "").trim().toUpperCase();
+    const rowMgmt = String(rows[i][1] || "").trim();
+    const rowActive = String(rows[i][2] || "TRUE").trim().toUpperCase();
+    if (rowCode === joinCode && rowActive !== "FALSE") {
+      return { code: rowCode, management: rowMgmt };
     }
   }
-  sheet.appendRow([cleanEmail, cleanMgmt]);
+  return null;
 }
 
 function doPost(e) {
@@ -192,56 +243,64 @@ function doPost(e) {
     const fileId = body.fileId;
 
     // Verify Google ID Token on every request
-    const email = verifyGoogleToken(idToken);
-    if (!email) {
+    const identity = verifyGoogleToken(idToken);
+    if (!identity) {
       return jsonResponse({
         error: "Invalid or expired Google login",
         code: "TOKEN_EXPIRED",
       });
     }
+    const email = identity.email;
+    const name = identity.name;
 
-    // Action: Join via Management Invite Code (allowed even before user is in Users_Access)
+    // Action: Request access with a Management Join Code (still requires Admin Approval!)
     if (action === "joinByCode") {
-      const joinCode = String(body.code || "").trim().toUpperCase();
-      if (!joinCode) {
-        return jsonResponse({ error: "Please enter a valid join code." });
-      }
-      const codesSheet = getOrCreateCodesSheet();
-      const rows = codesSheet.getDataRange().getValues();
-      let matchedMgmt = "";
-
-      for (let i = 1; i < rows.length; i++) {
-        const rowCode = String(rows[i][0] || "").trim().toUpperCase();
-        const rowMgmt = String(rows[i][1] || "").trim();
-        const rowActive = String(rows[i][2] || "TRUE").trim().toUpperCase();
-        if (rowCode === joinCode && rowActive !== "FALSE") {
-          matchedMgmt = rowMgmt;
-          break;
-        }
-      }
-
-      if (!matchedMgmt) {
+      const matched = lookupJoinCode(body.code);
+      if (!matched) {
         return jsonResponse({ error: "Invalid or inactive join code." });
       }
-
-      addManagementToUser(email, matchedMgmt);
-      const newAuth = getUserAccess(email);
+      const authExisting = getUserAccess(email);
+      if (authExisting.valid) {
+        return jsonResponse({
+          status: "ok",
+          email: email,
+          isAdmin: authExisting.isAdmin,
+          managements: listAllowedManagements(authExisting),
+        });
+      }
+      recordPendingRequest(email, name, matched.management, matched.code);
       return jsonResponse({
-        status: "ok",
+        status: "pending",
+        code: "APPROVAL_PENDING",
         email: email,
-        isAdmin: newAuth.isAdmin,
-        joinedManagement: matchedMgmt,
-        managements: listAllowedManagements(newAuth),
+        name: name,
+        requestedManagement: matched.management,
+        message:
+          "Access request for " +
+          matched.management +
+          " sent to Admin. You will get access once approved.",
       });
     }
 
     // Check Users_Access sheet
     const auth = getUserAccess(email);
     if (!auth.valid) {
+      // Automatically create/check Admin Approval Request when an unapproved user signs in!
+      const reqInfo = recordPendingRequest(email, name, "", "");
+      if (reqInfo.status === "REJECTED") {
+        return jsonResponse({
+          error: "Your access request was declined by the Admin.",
+          code: "APPROVAL_REJECTED",
+          email: email,
+        });
+      }
       return jsonResponse({
-        error: "Access denied for " + email,
-        code: "ACCESS_DENIED",
+        status: "pending",
+        code: "APPROVAL_PENDING",
         email: email,
+        name: name,
+        message:
+          "Your sign-in request has been sent to the Admin for approval. Please wait for approval.",
       });
     }
 
@@ -332,6 +391,43 @@ function doPost(e) {
         return jsonResponse({ error: "Admin privileges required", code: "FORBIDDEN" });
       }
 
+      if (action === "adminListRequests") {
+        const sheet = getOrCreateRequestsSheet();
+        const data = sheet.getDataRange().getValues();
+        const requests = [];
+        for (let i = 1; i < data.length; i++) {
+          const rEmail = String(data[i][0] || "").trim();
+          const rStatus = String(data[i][4] || "").trim().toUpperCase();
+          if (rEmail && rStatus === "PENDING") {
+            requests.push({
+              email: rEmail,
+              name: String(data[i][1] || "").trim(),
+              requestedManagement: String(data[i][2] || "ALL").trim(),
+              joinCode: String(data[i][3] || "").trim(),
+              status: rStatus,
+              requestedAt: data[i][5] ? String(data[i][5]) : "",
+            });
+          }
+        }
+        return jsonResponse({ requests: requests });
+      }
+
+      if (action === "adminApproveRequest") {
+        const target = String(body.targetEmail || "").trim().toLowerCase();
+        const allowed = String(body.allowedManagements || "ALL").trim();
+        if (!target) return jsonResponse({ error: "Missing targetEmail" });
+        upsertUserInSheet(target, allowed);
+        updateRequestStatus(target, "APPROVED");
+        return jsonResponse({ status: "ok" });
+      }
+
+      if (action === "adminRejectRequest") {
+        const target = String(body.targetEmail || "").trim().toLowerCase();
+        if (!target) return jsonResponse({ error: "Missing targetEmail" });
+        updateRequestStatus(target, "REJECTED");
+        return jsonResponse({ status: "ok" });
+      }
+
       if (action === "adminListUsers") {
         const ss = SpreadsheetApp.openById(ACCESS_SHEET_ID);
         const data = ss.getSheets()[0].getDataRange().getValues();
@@ -348,6 +444,7 @@ function doPost(e) {
 
       if (action === "adminUpsertUser") {
         upsertUserInSheet(body.targetEmail, body.allowedManagements);
+        updateRequestStatus(body.targetEmail, "APPROVED");
         return jsonResponse({ status: "ok" });
       }
 
@@ -388,10 +485,11 @@ function doPost(e) {
       if (action === "adminCreateCode") {
         const mgmt = String(body.management || "ALL").trim();
         const customCode = String(body.code || "").trim().toUpperCase();
-        const prefix = mgmt
-          .replace(/[^a-zA-Z0-9]/g, "")
-          .slice(0, 3)
-          .toUpperCase() || "ATT";
+        const prefix =
+          mgmt
+            .replace(/[^a-zA-Z0-9]/g, "")
+            .slice(0, 3)
+            .toUpperCase() || "ATT";
         const rand = String(Math.floor(1000 + Math.random() * 9000));
         const finalCode = customCode || prefix + "-" + rand;
 

@@ -30,6 +30,7 @@ export default function LoginScreen({
   initialJoinCode = '',
   pendingEmail = '',
   onJoinWithCode,
+  onCheckApproval,
 }) {
   const googleBtnRef = useRef(null);
   const [gsiReady, setGsiReady] = useState(false);
@@ -187,34 +188,50 @@ export default function LoginScreen({
         )}
 
         {pendingEmail && (
-          <form
-            className="join-code-box"
-            onSubmit={(e) => {
-              e.preventDefault();
-              onJoinWithCode?.(joinCodeInput);
-            }}
-          >
-            <label htmlFor="join-code-input">
-              Enter Management Join Code for <strong>{pendingEmail}</strong>
-            </label>
-            <div className="join-code-row">
-              <input
-                id="join-code-input"
-                type="text"
-                placeholder="e.g. NLR-4829"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                required
-              />
+          <div className="join-code-box">
+            <div style={{ marginBottom: '10px', fontSize: '13px' }}>
+              <strong>Waiting for Admin Approval</strong> ({pendingEmail})
+              <p style={{ margin: '4px 0 10px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                Your request has been sent to the Admin. Once approved, this page
+                will open automatically (or tap Check Status below).
+              </p>
               <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={loading || !joinCodeInput.trim()}
+                type="button"
+                className="btn btn-primary full-width"
+                onClick={onCheckApproval}
+                disabled={loading}
               >
-                Join
+                {loading ? 'Checking...' : 'Check Approval Status'}
               </button>
             </div>
-          </form>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onJoinWithCode?.(joinCodeInput);
+              }}
+            >
+              <label htmlFor="join-code-input">
+                Optional: Have a Management Join Code?
+              </label>
+              <div className="join-code-row">
+                <input
+                  id="join-code-input"
+                  type="text"
+                  placeholder="e.g. NLR-4829"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  required
+                />
+                <button
+                  type="submit"
+                  className="btn btn-secondary"
+                  disabled={loading || !joinCodeInput.trim()}
+                >
+                  Request
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
         {configured ? (
