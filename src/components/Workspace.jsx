@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   Building2,
   Calendar,
@@ -42,6 +42,7 @@ export default function Workspace({
   theme,
   onToggleTheme,
   onOpenConfig,
+  onUpdateManagements,
   onLogout,
   onSessionExpired,
 }) {
@@ -74,6 +75,24 @@ export default function Workspace({
   const [columnFilters, setColumnFilters] = useState({});
   const [sortState, setSortState] = useState({ col: '', dir: 'asc' });
   const [error, setError] = useState('');
+
+  // Live Auto-Sync state (syncs new Drive folders, new Year sheets, and live Sheet edits)
+  const [autoSync, setAutoSync] = useState(() => {
+    const saved = localStorage.getItem('attendance_autosync');
+    return saved === null ? true : saved === 'true';
+  });
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => new Date());
+  const lastSyncMsRef = useRef(Date.now());
+  const syncingRef = useRef(false);
+
+  const toggleAutoSync = useCallback(() => {
+    setAutoSync((prev) => {
+      const next = !prev;
+      localStorage.setItem('attendance_autosync', String(next));
+      return next;
+    });
+  }, []);
 
   const sheetData = useMemo(
     () => (selectedYear ? allYearsCache[selectedYear.id] || {} : {}),
@@ -206,6 +225,129 @@ export default function Workspace({
       ensureAllYearsLoaded();
     }
   }, [activeView, years, ensureAllYearsLoaded]);
+
+  /**
+   * Live Auto-Sync: Silently checks Drive for new Management folders,
+   * new Year sheets, and live cell edits in Google Sheets without
+   * clearing the user's current view, search, or filters.
+   */
+  const syncLive = useCallback(
+    async ({ force = false } = {}) => {
+      if (syncingRef.current) return;
+      const now = Date.now();
+      if (!force && now - lastSyncMsRef.current < 5000) return;
+
+      syncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        // 1. Refresh authorized Management folders from Drive
+        const mgmtRes = await callAppsScript(
+          { action: 'listManagements', idToken },
+          { demoMode }
+        );
+        const latestMgmts = mgmtRes.managements || [];
+        if (onUpdateManagements) {
+          onUpdateManagements(latestMgmts);
+        }
+
+        const activeMgmt =
+          latestMgmts.find((m) => m.id === selectedMgmt?.id) ||
+          latestMgmts[0] ||
+          null;
+        if (!selectedMgmt && activeMgmt) {
+          setSelectedMgmt(activeMgmt);
+        }
+
+        // 2. Refresh Year sheets for the active Management
+        if (activeMgmt) {
+          const yearRes = await callAppsScript(
+            { action: 'listYears', folderId: activeMgmt.id, idToken },
+            { demoMode }
+          );
+          const latestYears = yearRes.years || [];
+          setYears(latestYears);
+
+          const activeYear =
+            latestYears.find((y) => y.id === selectedYear?.id) ||
+            latestYears[0] ||
+            null;
+          if (!selectedYear && activeYear) {
+            setSelectedYear(activeYear);
+          }
+
+          // 3. Refresh Sheet Data for active year (or all years if in Multi-Year view)
+          if (activeView === 'multiyear' && latestYears.length > 0) {
+            const results = await Promise.all(
+              latestYears.map(async (y) => {
+                const res = await callAppsScript(
+                  { action: 'getSheetData', fileId: y.id, idToken },
+                  { demoMode }
+                );
+                return [y.id, normalizeSheetData(res.data || {})];
+              })
+            );
+            setAllYearsCache((prev) => {
+              const next = { ...prev };
+              for (const [id, data] of results) next[id] = data;
+              return next;
+            });
+          } else if (activeYear) {
+            const sheetRes = await callAppsScript(
+              { action: 'getSheetData', fileId: activeYear.id, idToken },
+              { demoMode }
+            );
+            const normalized = normalizeSheetData(sheetRes.data || {});
+            setAllYearsCache((prev) => ({ ...prev, [activeYear.id]: normalized }));
+          }
+        }
+
+        lastSyncMsRef.current = Date.now();
+        setLastSyncedAt(new Date());
+      } catch (err) {
+        if (err.code === 'TOKEN_EXPIRED') {
+          onSessionExpired(err.message);
+        }
+      } finally {
+        syncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [
+      idToken,
+      demoMode,
+      onUpdateManagements,
+      selectedMgmt,
+      selectedYear,
+      activeView,
+      onSessionExpired,
+    ]
+  );
+
+  // Auto-sync every 30 seconds while tab is visible + instant sync when switching back from Google Sheets/Drive
+  useEffect(() => {
+    if (!autoSync) return;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncLive({ force: false });
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncLive({ force: false });
+      }
+    }, 30000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(interval);
+    };
+  }, [autoSync, syncLive]);
 
   const monthTabs = useMemo(
     () => sortMonthTabs(Object.keys(sheetData)),
@@ -428,13 +570,36 @@ export default function Workspace({
 
               <button
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => selectedYear && loadSheetData(selectedYear, true)}
-                disabled={loadingSheet || !selectedYear}
-                title="Refresh current year sheet"
+                className={`live-pill ${autoSync ? 'live-on' : 'live-off'}`}
+                onClick={toggleAutoSync}
+                title={
+                  autoSync
+                    ? 'Live Auto-Sync ON (auto-updates every 30s & on tab focus). Click to pause.'
+                    : 'Live Auto-Sync PAUSED. Click to resume.'
+                }
               >
-                <RefreshCw size={15} className={loadingSheet ? 'spin' : ''} />
-                <span>Refresh</span>
+                <span className={`live-dot ${isSyncing ? 'syncing' : ''}`} />
+                <span>
+                  {isSyncing
+                    ? 'Syncing...'
+                    : autoSync
+                      ? `Live • ${lastSyncedAt.toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}`
+                      : 'Auto-Sync Off'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => syncLive({ force: true })}
+                disabled={isSyncing || loadingSheet}
+                title="Sync all Drive folders, Year sheets, and live Sheet edits now"
+              >
+                <RefreshCw size={15} className={isSyncing || loadingSheet ? 'spin' : ''} />
+                <span>Sync Now</span>
               </button>
 
               {activeView === 'table' && (

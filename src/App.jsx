@@ -129,6 +129,15 @@ export default function App() {
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   }, []);
 
+  const handleUpdateManagements = useCallback((nextManagements) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, managements: nextManagements };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
   return (
     <>
       {!session ? (
@@ -150,6 +159,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onOpenConfig={() => setShowConfig(true)}
+          onUpdateManagements={handleUpdateManagements}
           onLogout={() => handleLogout('')}
           onSessionExpired={(msg) =>
             handleLogout(msg || 'Session expired. Please sign in again.')
