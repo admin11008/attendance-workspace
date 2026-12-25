@@ -7,8 +7,14 @@ import {
   Sun,
   Moon,
   Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import { isConfigReady } from '../config';
+
+function isEmbeddedWebView() {
+  const ua = navigator.userAgent || '';
+  return /WhatsApp|FBAN|FBAV|Instagram|Line\/|Twitter|Snapchat|; wv\)/i.test(ua);
+}
 
 export default function LoginScreen({
   config,
@@ -24,9 +30,14 @@ export default function LoginScreen({
   const googleBtnRef = useRef(null);
   const [gsiReady, setGsiReady] = useState(false);
   const configured = isConfigReady(config);
+  const inWebView = isEmbeddedWebView();
+  const isInsecureHttp =
+    window.location.protocol === 'http:' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1';
 
   useEffect(() => {
-    if (!configured) return;
+    if (!configured || isInsecureHttp) return;
 
     let cancelled = false;
     let attempts = 0;
@@ -35,6 +46,9 @@ export default function LoginScreen({
       if (cancelled) return;
       if (window.google?.accounts?.id && googleBtnRef.current) {
         try {
+          const parentWidth = googleBtnRef.current.parentElement?.clientWidth || 300;
+          const btnWidth = Math.max(220, Math.min(320, Math.floor(parentWidth)));
+
           window.google.accounts.id.initialize({
             client_id: config.googleClientId,
             callback: (response) => {
@@ -42,8 +56,11 @@ export default function LoginScreen({
                 onGoogleCredential(response.credential);
               }
             },
+            ux_mode: 'popup',
             auto_select: false,
             cancel_on_tap_outside: true,
+            itp_support: true,
+            use_fedcm_for_prompt: true,
           });
 
           googleBtnRef.current.innerHTML = '';
@@ -53,8 +70,16 @@ export default function LoginScreen({
             size: 'large',
             text: 'signin_with',
             shape: 'rectangular',
-            width: 320,
+            width: btnWidth,
           });
+
+          // Show native One Tap sheet on mobile browsers where popups can be blocked
+          try {
+            window.google.accounts.id.prompt();
+          } catch {
+            // Ignore if One Tap is suppressed
+          }
+
           setGsiReady(true);
         } catch (err) {
           console.error('Google Sign-In init error:', err);
@@ -62,7 +87,7 @@ export default function LoginScreen({
         return;
       }
 
-      if (attempts < 40) {
+      if (attempts < 50) {
         attempts += 1;
         setTimeout(initGsi, 150);
       }
@@ -72,7 +97,7 @@ export default function LoginScreen({
     return () => {
       cancelled = true;
     };
-  }, [configured, config.googleClientId, theme, onGoogleCredential]);
+  }, [configured, isInsecureHttp, config.googleClientId, theme, onGoogleCredential]);
 
   return (
     <div className="login-page">
@@ -105,6 +130,33 @@ export default function LoginScreen({
           managements and yearly attendance records.
         </p>
 
+        {isInsecureHttp && (
+          <div className="alert alert-warning" role="alert">
+            <AlertCircle size={16} />
+            <span>
+              Google Sign-In requires <strong>HTTPS</strong>. Please open{' '}
+              <a
+                href={`https://${window.location.host}${window.location.pathname}`}
+                style={{ color: 'inherit', fontWeight: 600 }}
+              >
+                https://{window.location.host}
+              </a>
+              .
+            </span>
+          </div>
+        )}
+
+        {inWebView && (
+          <div className="alert alert-warning" role="alert">
+            <ExternalLink size={16} />
+            <span>
+              Opened inside an in-app browser. Google blocks sign-in inside
+              WhatsApp/in-app browsers—tap the menu (<strong>⋮</strong>) and choose{' '}
+              <strong>Open in Chrome / Safari</strong>.
+            </span>
+          </div>
+        )}
+
         {notice && (
           <div className="alert alert-warning" role="status">
             <AlertCircle size={16} />
@@ -129,7 +181,7 @@ export default function LoginScreen({
             ) : (
               <>
                 <div ref={googleBtnRef} className="gsi-button-slot" />
-                {!gsiReady && (
+                {!gsiReady && !isInsecureHttp && (
                   <p className="muted-small">Loading Google Sign-In...</p>
                 )}
               </>
